@@ -91,6 +91,9 @@ case_4_4() {
   else lat="$(printf '%s' "$l" | awk -F, '{print $3 "," $4}')"; lon="$(printf '%s' "$l" | awk -F, '{print $5 "," $6}')"; fi
   if [ -z "$l" ]; then tc_fail "Không có bản tin GNGGA/GNRMC hoàn chỉnh"; return 0; fi
   lat="$(_nmea_deg "${lat%%,*}" "${lat##*,}")"; lon="$(_nmea_deg "${lon%%,*}" "${lon##*,}")"
+  if [ -n "$lat" ] && [ -n "$lon" ] && awk -v a="$lat" -v b="$lon" 'BEGIN{exit !(a+0==0 && b+0==0)}'; then
+    tc_fail "Tọa độ (0,0) không hợp lệ (chưa Fix): $l"; return 0
+  fi
   if [ -n "$lat" ] && [ -n "$lon" ]; then tc_pass "Tọa độ hợp lệ: lat=$lat, lon=$lon"
   else tc_fail "Chưa có tọa độ hợp lệ (trường vị trí trống hoặc sai định dạng): $l"; fi
 }

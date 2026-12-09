@@ -15,7 +15,7 @@ Cách dùng nhanh nằm trong `README.md`; danh sách mục test mới nhất: `
        (config.sh nạp TRƯỚC nên giá trị trong config.sh đè mặc định `: "${BIEN:=giá_trị}"` trong các file test/lib)
     2. Chọn nhóm/mục: --all | --group | --cluster | --case
     3. setup_pc.sh --check (thiếu tool trên PC thì hỏi cài)
-    4. Kết nối thiết bị (transport_adb.sh / transport_ssh.sh), tối đa CONNECT_TIMEOUT = 10s.
+    4. Kết nối thiết bị (transport_adb.sh / transport_ssh.sh), thử CONNECT_TIMEOUT = 10s, không được thì adb disconnect + connect lại thêm 10s, vẫn không được thì timeout.
        Nếu ping được mà adb không connect: fix tạm ssh vào restart adbd rồi connect lại (mục 10)
     5. Đọc Device ID = Serial (getprop ro.serialno; chưa có serial thì dùng MAC ethernet),
        rồi nhập/quét số tem HSPTek
@@ -42,7 +42,8 @@ HSP117_MMI_TEST/
 ├── README.md                 Hướng dẫn vận hành nhanh
 ├── source_tree.md            (file này)
 ├── .gitignore                Loại reports/, .last_ip, __pycache__ khỏi git
-├── .last_ip                  IP thiết bị lần chạy trước (tự sinh, không đưa vào gói bàn giao)
+├── .last_ip                  IP thiết bị lần chạy trước (tự sinh, chỉ ghi lại; IP thực dùng = DEVICE_IP trong config.sh)
+├── registry/                 Sổ chống ghi trùng MAC/Serial (id_registry.csv, tự sinh; nên đặt vào thư mục chia sẻ nếu nhiều trạm; không xoá)
 ├── reports/                  Kết quả (tự sinh, không đưa vào gói bàn giao)
 │   ├── .last_run             Thiết bị/thư mục test gần nhất (tự sinh): để log Serial/MAC vào đúng thư mục
 │   └── <tên lần test>/       Mỗi thiết bị 1 thư mục: .html .log .csv + deviceinfo.log devinfo_log.csv mac_write_log.csv gui_last_run.log
@@ -57,7 +58,8 @@ HSP117_MMI_TEST/
     │   ├── report.css        Giao diện (CSS) của báo cáo HTML
     │   ├── transport_adb.sh  Kết nối adb qua IP: connect/ready/wait (timeout 10s), exec/pull/push, reboot, fix tạm adbd
     │   ├── transport_ssh.sh  Kết nối ssh, cùng giao diện hàm với transport_adb.sh
-    │   ├── mmi_rtsp.sh       Bật/kiểm tra/xem stream RTSP (9.3 Stream và các bài Lens); xem bằng VLC, lỗi thì ffplay
+    │   ├── mmi_rtsp.sh       Bật/kiểm tra/xem stream RTSP (9.5 Stream và các bài Lens); xem bằng VLC, lỗi thì ffplay
+    │   ├── idregistry.sh     Sổ đăng ký MAC/Serial: kiểm tra trùng + giữ chỗ (flock), OUI, danh sách cấp phát, xác nhận ghi đè
     │   ├── mac_write.sh      Luồng ghi MAC: tạo bin → push → ethtool -E → đọc lại → reboot → kiểm tra
     │   └── mac_bin.py        Tạo file MAC bin 254 byte từ file mẫu (thay MAC, tự dò kiểu lưu), có chế độ verify
     ├── mac/
@@ -77,14 +79,17 @@ Mỗi file `TEST_<NHÓM>.sh` khai báo danh sách `CASES_<NHÓM>=( "id|tên|cờ
 | ETHERNET     | TEST_ETHERNET.sh   | 2.1-2.3   | Tốc độ iperf3 nhận / truyền / hai chiều (PC tự bật iperf3 server)                          |
 | NVME         | TEST_NVME.sh       | 3.1-3.3   | Nhận NVMe; đo tốc độ ghi / đọc bằng fio (clusteronly: không chạy trong `--all`)             |
 | GPS          | TEST_GPS.sh        | 4.1-4.5   | Bản tin NMEA, số vệ tinh, GNSS Fix, tọa độ, trạng thái Navigation (cần ăng-ten ngoài trời) |
-| RTC          | TEST_RTC.sh        | 5.1-5.6   | Nhận RTC, đọc, set giờ, giữ giờ sau rút nguồn (5.4, 5.5), đồng bộ không/có internet        |
+| RTC          | TEST_RTC.sh        | 5.1-5.5    | Nhận RTC, đọc, set giờ, giữ giờ sau rút nguồn + đồng bộ không mạng (5.4), đồng bộ bằng NTP nội bộ LAN (5.5)        |
 | SD_CARD      | TEST_SD_CARD.sh    | 6.1-6.3   | Nhận thẻ SD; ghi / đọc bằng fio (clusteronly: không chạy trong `--all`)                     |
 | TPM          | TEST_TPM.sh        | 7.1-7.2   | Nhận TPM; chạy các lệnh tpm2                                                               |
-| ALARM_IO     | TEST_ALARM_IO.sh   | 8.1-8.2   | Alarm IN (đọc GPIO); Alarm OUT (echo 0/1 3 lần, người test nghe tiếng rơ-le)               |
-| CAMERA       | TEST_CAMERA.sh     | 9.1-9.3   | Chụp ảnh, quay video 1080p/4K, stream RTSP (người test đánh giá hình)                      |
+| ALARM_IO     | TEST_ALARM_IO.sh   | 8.1-8.2   | Alarm IN (GPIO mức cao, rồi cắm tool 12V từng chân: GPIO phải xuống 0); Alarm OUT (echo 0/1 3 lần, người test nghe tiếng rơ-le) |
+| CAMERA       | TEST_CAMERA.sh     | 9.1-9.5   | Ảnh 1080p (9.1), ảnh 4K (9.2), video 1080p (9.3), video 4K (9.4), stream RTSP (9.5); đánh giá từng mục |
 | AUDIO        | TEST_AUDIO.sh      | 10.1-10.4 | Sound card, loa trong (WSA, clusteronly), Line In (AMIC3: PC phát tone 1 kHz, thu, nghe lại), Line Out |
 | LENS         | TEST_LENS.sh       | 11.1-11.7 | Zoom, Focus, Iris, IR CUT (xem qua RTSP), nhiệt độ lens, cảm biến sáng, IR LED             |
 | SENSOR       | TEST_SENSOR.sh     | 12.1-12.5 | Accel/Gyro/Mag (dữ liệu khác 0), nhiệt độ-độ ẩm SHT4x                                      |
+| RS485        | TEST_RS485.sh      | 13.1-13.2 | (Carrier) Nhận cổng; truyền/nhận. KHUNG: logic chưa viết, ghi FAIL, cờ clusteronly         |
+| EEPROM       | TEST_EEPROM.sh     | 14.1-14.2 | (Carrier) Nhận EEPROM; ghi/đọc. KHUNG: logic chưa viết, ghi FAIL, cờ clusteronly           |
+| WATCHDOG     | TEST_WATCHDOG.sh   | 15.1-15.2 | (Carrier) Nhận watchdog; tự reset khi không kick. KHUNG: logic chưa viết, ghi FAIL, cờ clusteronly |
 | (dùng chung) | _common_storage.sh | -         | Hàm chung cho NVMe/SD: tìm thiết bị, mount hay thô, chạy fio                               |
 
 Cờ trong danh sách mục:
@@ -178,7 +183,7 @@ Mọi file tạm (ảnh/video/wav, meta...) nằm trong `/tmp/mmi.*` và bị xo
 | Đổi giao diện tool                                               | `tool.py`                                                                    |
 | Đổi luồng ghi MAC                                                | `mmi/lib/mac_write.sh`, `mmi/lib/mac_bin.py`, biến `MAC_*` trong `config.sh` |
 | Đổi lệnh stream / cách xem stream (VLC/ffplay, cache)            | `mmi/lib/mmi_rtsp.sh`, biến `RTSP_*` trong `config.sh`                       |
-| Đổi cách reboot qua adb, fix lỗi adbd                            | `mmi/lib/transport_adb.sh` (`tp_reboot`, `_adbd_fix`), `ADBD_FIX*` trong `config.sh` |
+| Đổi cách reboot qua adb, fix lỗi adbd                            | `mmi/lib/transport_adb.sh` (`tp_reboot`, `tp_wait`) |
 | Đổi giá trị focus / calib lens trước khi chạy camera             | `config.sh` (`CAM_FOCUS`, `CAM_CALIB`), `mmi/tests/TEST_CAMERA.sh`           |
 | Thêm tool PC cần cài                                             | `setup_pc.sh` (danh sách `TOOLS`)                                            |
 
@@ -230,19 +235,20 @@ Hai hàm dùng chung: `_rtc_read_state` (đọc giờ hệ thống, RTC, boot_id
 - **5.1** `dmesg | grep -i rtc` có dòng (driver đã nhận RTC).
 - **5.2** `hwclock -r` rc=0 và có năm hợp lệ.
 - **5.3** tắt `systemd-timesyncd` (tránh NTP kéo giờ ngay), `date -s "2026-01-27 08:49:00"`, `hwclock -w`, `hwclock -r`; PASS nếu lệch ≤ **RTC_TOL_S** (5s). Luôn khôi phục giờ PC sau đó.
-- **5.4 Giữ giờ sau rút nguồn (có Ethernet)**:
+- **5.4 Giữ giờ sau rút nguồn + đồng bộ RTC không internet** (gộp 5.4 và 5.5 cũ = 4.4 + 4.5 trong tài liệu; chỉ MỘT lần rút nguồn):
   1. Tắt các dịch vụ NTP (`systemd-timesyncd`, `chronyd`, `ntpd`: `disable --now`; danh sách đang bật ghi vào `/etc/mmi_ntp_svcs` để bật lại sau) - để NTP **không** chỉnh giờ trước khi tool đọc.
   2. Đặt giờ hệ thống + RTC = **RTC_SET_TIME** (UTC) bằng `date -u -s` + `hwclock -w`, đọc lại xác nhận RTC nhận giờ.
-  3. Tool nhắc **rút nguồn**, đếm lùi **RTC_UNPLUG_S** giây (≥ **RTC_OFF_MIN_S**), nhắc **cấp nguồn**; tool tự kết nối lại ngay khi thiết bị lên (`wait_device`, tối đa **REBOOT_WAIT**).
-  4. Đọc RTC. PASS khi `boot_id` đã đổi, thời gian mất nguồn đo được ≥ **RTC_OFF_MIN_S**, và RTC = RTC_SET_TIME + thời gian đã trôi (theo đồng hồ PC) ± **TIME_TOL_S**.
+  3. Tool nhắc **rút cáp Ethernet rồi rút nguồn**, đếm lùi **RTC_UNPLUG_S** giây (≥ **RTC_OFF_MIN_S**), nhắc **cấp nguồn** (chưa có mạng), đếm lùi **RTC_BOOT_WAIT_S** giây cho thiết bị boot
+     (Enter để bỏ qua nếu đã lên) rồi nhắc **cắm lại Ethernet**; tool tự kết nối lại ngay khi thiết bị lên (`wait_device`, tối đa **REBOOT_WAIT**).
+  4. Đọc trạng thái. PASS khi `boot_id` đã đổi, thời gian mất nguồn ≥ **RTC_OFF_MIN_S**, và **cả hai**: (a) RTC = RTC_SET_TIME + thời gian đã trôi ± **TIME_TOL_S**;
+     (b) giờ hệ thống cũng khớp, hoặc `dmesg` "setting system clock" cho thấy kernel đã nạp đúng giờ từ RTC lúc boot (dù sau đó mạng/NTP có chỉnh giờ).
+     Thông báo FAIL cho biết vế nào sai: `[RTC: ĐẠT/SAI, Hệ thống: ĐẠT/SAI]`.
   5. Trả giờ PC + bật lại NTP.
-- **5.5 Đồng bộ RTC không internet**: như 5.4 nhưng nhắc **rút cáp Ethernet trước khi rút nguồn**, cấp nguồn khi chưa có mạng, đếm lùi **RTC_BOOT_WAIT_S** giây cho thiết bị boot rồi nhắc **cắm lại Ethernet** (Enter để bỏ qua đếm lùi). PASS khi RTC đúng và giờ hệ thống đúng
-  (hoặc `dmesg` "setting system clock" cho thấy kernel đã nạp đúng giờ từ RTC lúc boot, dù sau đó mạng/NTP có chỉnh giờ).
-- **5.6 Đồng bộ RTC có internet**: thiết bị phải ping được `8.8.8.8` (không có → không chạy được). Làm lệch giờ hệ thống (`date -u -s RTC_SET_TIME`),
+- **5.5 Đồng bộ RTC bằng NTP trong LAN nội bộ** (không cần Internet): NTP server = **RTC_NTP_SERVER** hoặc IP của PC (PC chạy chrony/ntpd). Tool kiểm tra server trả lời SNTP (UDP 123) và thiết bị ping được server (không đạt → FAIL kèm hướng dẫn); trỏ `systemd-timesyncd` vào server bằng drop-in tạm `/etc/systemd/timesyncd.conf.d/99-mmi.conf` (gỡ sau bài, và tự gỡ ở đầu lượt chạy kế tiếp nếu bị ngắt). Làm lệch giờ hệ thống (`date -u -s RTC_SET_TIME`),
   `systemctl restart systemd-timesyncd` (bật NTP), rồi mỗi giây đọc lại, chờ tối đa **RTC_NTP_WAIT_S**; khi giờ hệ thống về gần giờ PC (≤ **TIME_TOL_S**) thì kiểm tra tiếp:
   **cả giờ hệ thống và RTC** phải khớp giờ chuẩn (lấy giờ PC làm mốc, nên PC cần đồng bộ NTP). Cuối cùng trả giờ PC.
 
-Tóm tắt vai trò NTP: 5.4/5.5 **tắt** NTP để chứng minh RTC tự giữ giờ; 5.6 **bật** NTP để chứng minh đồng bộ giờ chạy.
+Tóm tắt vai trò NTP: 5.4 **tắt** NTP để chứng minh RTC tự giữ giờ; 5.5 **bật** NTP để chứng minh đồng bộ giờ chạy.
 
 ### 7. TPM (TEST_TPM.sh)
 
@@ -252,7 +258,10 @@ Tóm tắt vai trò NTP: 5.4/5.5 **tắt** NTP để chứng minh RTC tự giữ
 
 ### 8. ALARM_IO (TEST_ALARM_IO.sh)
 
-- **8.1** mount debugfs, đọc `/sys/kernel/debug/gpio`: mỗi chân **ALARM_IN_PINS** phải là `in` và mức `high`.
+- **8.1** (cần người test cắm tool 12V; cờ `manual`) hai bước:
+  1. mount debugfs, đọc `/sys/kernel/debug/gpio`: mỗi chân **ALARM_IN_PINS** phải là `in` và mức `high` (chưa đạt thì FAIL luôn, không sang bước 2).
+  2. Lần lượt từng chân: tool in log "CẮM TOOL kéo điện áp lên 12V trong Ns" (**ALARM_IN_WAIT_S**, mặc định 5); trong thời gian đó thiết bị đọc GPIO mỗi ~0,2s,
+     thấy mức `low` 2 mẫu liên tiếp thì chân PASS (thoát sớm), hết thời gian vẫn `high` thì chân FAIL. Cả 2 chân PASS thì 8.1 PASS. Log từng chân: `artifacts/alarm_in<n>_12v.txt`.
 - **8.2** (người test) export các GPIO **ALARM_OUT_GPIOS** (nếu chưa), `direction=out`, `echo 0/1` liên tục **ALARM_REPEAT** lần; người test nghe rơ-le "tạch tạch" và trả lời Y/N.
   Xong đưa các ngõ ra về 0 (khôi phục cả khi lỗi/Ctrl-C).
 
@@ -260,11 +269,11 @@ Tóm tắt vai trò NTP: 5.4/5.5 **tắt** NTP để chứng minh RTC tự giữ
 
 Trước khi chạy (một lần mỗi lần chạy MMI, **chạy ngầm**, kết quả vào `artifacts/lens_focus_calib.txt`): `lens_manage calib zoom`, `calib focus`, `calib iris`
 (tắt bằng **CAM_CALIB**=0) rồi `focus-set` **CAM_FOCUS** (50). Vì camera mở có thể đưa lens về 0, focus được đặt **lại sau khi camera đã mở**
-(9.1/9.2: sau 2s đầu của pipeline; 9.3: ngay sau khi bật RTSP). Camera chỉ mở được bởi một tiến trình nên RTSP được tắt trước 9.1/9.2.
+(9.1-9.4: sau 2s đầu của pipeline; 9.5: ngay sau khi bật RTSP). Camera chỉ mở được bởi một tiến trình nên RTSP được tắt trước 9.1-9.4.
 
-- **9.1** `gst-launch qtiqmmfsrc ! image/jpeg ! multifilesink` chụp 1080p và 4K (**CAM_RUN_S**), kéo ảnh về PC, `ffprobe` kiểm tra đúng kích thước, mở ảnh cho người test xem (Y/N).
-- **9.2** quay H.264 (`v4l2h264enc`, bitrate **CAM_BITRATE**) 1080p30 và 4K30 trong **CAM_VIDEO_RUN_S** giây, `ffprobe` kiểm tra codec h264, kích thước, fps 29-31; mở video cho người test (Y/N).
-- **9.3** với mỗi độ phân giải trong **RTSP_TEST_RES**: `rtsp_start` (bật stream, xem mục 10), `rtsp_check` (ffmpeg nhận **RTSP_PROBE_S** giây: codec h264, đúng độ phân giải, fps ≥ **RTSP_MIN_FPS**),
+- **9.1 / 9.2** ảnh 1080p / ảnh 4K (hai mục riêng): `gst-launch qtiqmmfsrc ! image/jpeg ! multifilesink` (**CAM_RUN_S**), kéo ảnh về PC, `ffprobe` kiểm tra đúng kích thước, mở ảnh bằng `ffplay` trong **CAM_PHOTO_VIEW_S** giây (5s) rồi tự đóng, sau đó hỏi người test (Y/N).
+- **9.3 / 9.4** quay video H.264 1080p30 / 4K30 (hai mục riêng; `v4l2h264enc`, bitrate **CAM_BITRATE**) trong **CAM_VIDEO_RUN_S** giây, `ffprobe` kiểm tra codec h264, kích thước, fps 29-31; mở video cho người test (Y/N).
+- **9.5** với mỗi độ phân giải trong **RTSP_TEST_RES**: `rtsp_start` (bật stream, xem mục 10), `rtsp_check` (ffmpeg nhận **RTSP_PROBE_S** giây: codec h264, đúng độ phân giải, fps ≥ **RTSP_MIN_FPS**),
   mở VLC (lỗi → ffplay), hỏi người test (Y/N) khi cửa sổ đang mở, rồi tắt viewer + stream.
 
 ### 10. AUDIO (TEST_AUDIO.sh)
@@ -273,8 +282,8 @@ Trước khi chạy (một lần mỗi lần chạy MMI, **chạy ngầm**, kế
 - **10.2** (clusteronly, người test) loa trong WSA: tạo tone 1 kHz trên PC, đẩy `/tmp/mmi_tone.wav`, dừng pipewire, `tinymix` route WSA, `agmplay`; người nghe Y/N.
 - **10.3** Line In (AMIC3): PC phát tone 1 kHz (biên độ **AUDIO_LINEIN_AMP**) ra cổng nối sẵn với Line In bằng `ffplay`, thiết bị thu **AUDIO_REC_S** giây bằng `agmcap`.
   PASS khi RMS ≥ **AUDIO_MIN_RMS**, không bị cắt (peak < 32700) và tỷ lệ năng lượng tại 1 kHz ≥ **AUDIO_TONE_MIN_RATIO**; sau đó phát lại bản thu trên PC cho người test (Y/N). **AUDIO_LINEIN_SKIP**=1 để tạm bỏ.
-- **10.4** (người test) Line Out: cắm loa, route `tinymix` RX_MACRO/HPH, `agmplay` tone; người nghe Y/N.
-- Cả 10.2-10.4 khôi phục pipewire/wireplumber khi kết thúc.
+- **10.4** (người test) Line Out (tai nghe nối sẵn): route `tinymix` RX_MACRO/HPH, `agmplay` tone; người nghe Y/N.
+- Cả 10.2-10.4 khôi phục pipewire/wireplumber khi kết thúc. Output lệnh trên thiết bị (`tinymix`, `agmplay`, `agmcap`) **không in ra terminal**, chỉ ghi vào file log; terminal chỉ hiện hướng dẫn setup và lời dẫn từng bước cho người test.
 
 ### 11. LENS (TEST_LENS.sh)
 
@@ -305,9 +314,7 @@ VLC lỗi → tự dùng ffplay (**RTSP_VLC_FALLBACK**). Khi không mở đượ
 Thử lần lượt `sync; reboot -f` → `reboot` → sysrq `b`; mức sau chỉ chạy khi thiết bị vẫn trả lời adb sau **ADB_REBOOT_STEP_S** giây. Sau đó `devinfo.sh` chờ ping mất (thiết bị thật sự tắt)
 rồi `wait_device` (tối đa **REBOOT_WAIT**) và so `boot_id` để chắc chắn thiết bị đã khởi động lại.
 
-**Fix tạm lỗi adbd (transport_adb.sh `_adbd_fix`, trong `tp_wait`)**: nếu thiết bị ping được mà adb không connect (quá **ADBD_FIX_AFTER_S** giây, hoặc hết thời gian chờ), tool ssh vào
-(**SSH_USER**/**SSH_PASS**, cần `sshpass`) chạy `systemctl restart android-tools-adbd.service` một lần rồi thử connect lại tối đa **ADBD_FIX_WAIT_S** giây.
-Đây là fix tạm: tắt bằng `ADBD_FIX=0`, gỡ hẳn bằng cách xoá các khối nằm giữa `>>> TẠM THỜI` và `<<< hết khối tạm thời`.
+**Kết nối lại adb (`tp_wait`)**: thử connect trong một lượt **CONNECT_TIMEOUT** (10s); hết lượt mà adb chưa trả lời thì `adb disconnect` rồi connect lại ở lượt kế. Lúc mở tool và giữa các mục test: 2 lượt (tổng 20s) rồi timeout. Chờ reboot (**REBOOT_WAIT**): lặp ngắt/nối lại mỗi lượt cho tới hết thời gian. Không còn ssh restart adbd.
 
 **Đếm lùi / thời gian chờ có thể chỉnh**: RTC (**RTC_UNPLUG_S**, **RTC_BOOT_WAIT_S**, **RTC_NTP_WAIT_S**), RTSP (**RTSP_START_WAIT_S**, **RTSP_VIEWER_WAIT_S**), kết nối (**CONNECT_TIMEOUT**, **REBOOT_WAIT**).
 

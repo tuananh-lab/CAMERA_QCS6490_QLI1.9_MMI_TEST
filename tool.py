@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # =============================================================================
-#  HSP-117 MMI TOOL  -  Camera Bullet QCS6490 (QLI 1.9)
+#  HSP-117B MMI TOOL  -  Camera Bullet QCS6490 (QLI 1.9)
 #  Click a button -> a terminal opens -> enter the device IP there -> the test runs.
 #  No connection logic here: everything is handled by mmi/run_mmi.sh.
 # =============================================================================
@@ -37,7 +37,7 @@ def read_config(*keys):
 
 CFG = read_config("PRODUCT_NAME", "PRODUCT_CODE", "TRANSPORT", "CLUSTERS", "DEVICE_IP", "REBOOT_WAIT")
 PRODUCT_NAME = CFG.get("PRODUCT_NAME") or "Camera"
-PRODUCT_CODE = CFG.get("PRODUCT_CODE") or "HSP-117"
+PRODUCT_CODE = CFG.get("PRODUCT_CODE") or "HSP-117B"
 DEVICE_IP = (CFG.get("DEVICE_IP") or "").strip()      # static IP: ONE line in config.sh (DEVICE_IP)
 REBOOT_WAIT = int(CFG.get("REBOOT_WAIT") or 90)
 # Test clusters come from config.sh (CLUSTERS / CLUSTER_<NAME>)
@@ -75,13 +75,25 @@ def open_in_terminal(command):
                          "Please install one of: gnome-terminal, konsole, xfce4-terminal, xterm.")
 
 
+def transport_chosen():
+    """Lúc mở tool chưa chọn adb/ssh: phải chọn một trong hai mới chạy được (không tự dùng giá trị mặc định)."""
+    if transport_var.get() in ("adb", "ssh"):
+        return True
+    messagebox.showwarning("Chưa chọn kết nối", "Hãy chọn kiểu kết nối adb hoặc ssh (mục Connection) trước.")
+    return False
+
+
 def run_mmi(args):
+    if not transport_chosen():
+        return
     cmd = "cd %s; TRANSPORT=%s MMI_PAUSE_END=1 bash %s %s" % (
         shlex.quote(TOOL_DIR), shlex.quote(transport_var.get()), shlex.quote(RUN_MMI), args)
     open_in_terminal(cmd)
 
 
 def setup_pc():
+    if not transport_chosen():
+        return
     cmd = "cd %s; TRANSPORT=%s MMI_PAUSE_END=1 bash %s" % (
         shlex.quote(TOOL_DIR), shlex.quote(transport_var.get()), shlex.quote(os.path.join(TOOL_DIR, "setup_pc.sh")))
     open_in_terminal(cmd)
@@ -93,6 +105,8 @@ MAC_RE = re.compile(r"^[0-9A-Fa-f]{2}([:-]?[0-9A-Fa-f]{2}){5}$")
 def write_mac():
     """Write MAC button: check the format, ask for confirmation, then open a terminal that runs
     mmi/run_mmi.sh --write-mac <MAC> (build bin file -> push -> ethtool -E -> verify -> reboot -> verify)."""
+    if not transport_chosen():
+        return
     mac = mac_var.get().strip()
     if not MAC_RE.match(mac):
         messagebox.showerror("Invalid MAC address",
@@ -239,6 +253,8 @@ def finish_info(out, rc, action):
 def run_info(action, what, timeout):
     if busy["on"]:
         return
+    if not transport_chosen():
+        return
     if not DEVICE_IP:
         set_status("DEVICE_IP is empty - set it in config.sh (one line)", "#cf222e")
         return
@@ -271,6 +287,8 @@ def read_ids():
 
 def reboot_device():
     """Reboot button: reboot, wait until the device is back, then show Chip ID / Serial / MAC again."""
+    if not transport_chosen():
+        return
     if messagebox.askyesno("Reboot Device",
                            "Reboot %s now?\n\nWait until the window shows the device is back (about 1 minutes)." % DEVICE_IP):
         run_info("--reboot", "Rebooting", REBOOT_WAIT + 90)
@@ -279,6 +297,8 @@ def reboot_device():
 def write_serial():
     """Write Serial button: check the format, ask for confirmation, then run --write-serial <SERIAL> in a terminal
     (echo SERIAL=<SERIAL> > devinfo partition, then read it back). The new serial shows after a reboot."""
+    if not transport_chosen():
+        return
     serial = serial_var.get().strip()
     if not SERIAL_RE.match(serial):
         messagebox.showerror("Invalid serial",
@@ -388,6 +408,8 @@ style = ttk.Style()
 style.configure("TButton", padding=7, font=(FONT, 11, "bold"))
 style.configure("TLabel", font=(FONT, 11))
 style.configure("TRadiobutton", font=(FONT, 11))
+# Radio adb/ssh: ô được chọn hiện màu xanh dương rõ ràng, ô không chọn màu trắng (theme mặc định chỉ tô xám xanh rất nhạt)
+style.map("TRadiobutton", indicatorcolor=[("disabled", "selected", "#a3a3a3"), ("selected", "#1a73e8"), ("!selected", "#ffffff")])
 style.configure("TLabelframe.Label", font=(FONT, 10, "bold"))
 
 PAD_L, PAD_R = (22, 8), (8, 22)          # outer padding of the left / right column
@@ -402,7 +424,7 @@ ttk.Label(root, text=PRODUCT_NAME, font=(FONT, 10), foreground="gray").grid(row=
 ttk.Separator(root, orient="horizontal").grid(row=2, column=0, columnspan=2, sticky="ew", padx=22, pady=(8, 8))
 
 # Connection: transport + static IP (the IP comes from ONE line in config.sh: DEVICE_IP)
-transport_var = tk.StringVar(value=CFG.get("TRANSPORT") or "adb")
+transport_var = tk.StringVar(master=root, value="none")        # chưa chọn adb/ssh: người dùng phải chọn trước khi chạy
 conn_row = ttk.Frame(root)
 conn_row.grid(row=3, column=0, columnspan=2, pady=(0, 6))
 ttk.Label(conn_row, text="Connection:").pack(side="left", padx=4)

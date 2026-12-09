@@ -18,6 +18,10 @@ _di_log() {   # _di_log <hành động> <chip id> <serial cũ> <serial mới> <k
   [ -s "$LOG_DIR/devinfo_log.csv" ] || printf '\xef\xbb\xbf%s\n' 'Thời gian,PC,Kết nối,Hành động,Chip ID,Serial cũ,Serial mới,Kết quả' > "$LOG_DIR/devinfo_log.csv"
   printf '%s,%s,%s,%s,%s,%s,%s,%s\n' "$(date '+%F %T')" "$(hostname)" "$(tp_describe)" "$1" "$2" "$3" "$4" "$5" >> "$LOG_DIR/devinfo_log.csv"
   dilog "KẾT QUẢ: $1  chip=$2  serial cũ='$3'  serial mới='$4'  =>  $5"
+  if [ "$1" = WRITE_SERIAL ] && [ -n "${IDR_CLAIMED_SERIAL:-}" ]; then     # đã giữ chỗ trong sổ: ghi trạng thái cuối
+    case "$5" in OK*|WRITTEN*) idreg_mark SERIAL "$4" "$2" OK "$5" ;; *) idreg_mark SERIAL "$4" "$2" FAIL "$5" ;; esac
+    IDR_CLAIMED_SERIAL=""
+  fi
 }
 
 _di_banner() {   # _di_banner <OK|FAIL|WARN> <nội dung>
@@ -63,6 +67,13 @@ EOF2
 )"
 }
 
+# Serial đang NẰM TRONG partition devinfo (ro.serialno chỉ đổi sau reboot, nên so cả giá trị này để biết đã ghi chưa). In giá trị, rỗng nếu chưa có.
+_di_part_serial() {
+  dev_script -t 20 DEV="$DEVINFO_DEV" <<'EOF2' | tr -d '\r' | head -n 1 | sed 's/^SERIAL=//'
+dd if="$DEV" bs=64 count=1 2>/dev/null | tr -d '\000' | grep -a -o 'SERIAL=[^[:space:]]*' | head -n 1
+EOF2
+}
+
 # Đọc và in Chip ID / Serial / MAC. Gán DI_CHIP, DI_SERIAL, DI_MAC. Return 1 nếu không đọc được Chip ID.
 devinfo_show() {
   if ! dev_has getprop; then _di_banner FAIL "THIẾT BỊ KHÔNG CÓ LỆNH getprop"; return 1; fi
@@ -83,18 +94,80 @@ devinfo_read_flow() {
 }
 
 devinfo_write_serial_flow() {
-  local s="$1" old chip out chk
+  local s="$1" old chip out chk rc
   if ! [[ "$s" =~ ^[A-Za-z0-9_-]+$ ]] || [ "${#s}" -gt "$SERIAL_MAXLEN" ]; then
     _di_banner FAIL "SERIAL KHÔNG HỢP LỆ (chỉ A-Z a-z 0-9 _ -, tối đa $SERIAL_MAXLEN ký tự)"; return 1
   fi
   dev_has getprop && { old="$(_di_prop ro.serialno)"; chip="$(_di_prop ro.chipid)"; }
   say "Chip ID: ${chip:-?}   Serial hiện tại: ${old:-<trống>}   ->   Serial mới: ${C_B}$s${C_0}"
+  # (1) Thiết bị ĐÃ CÓ đúng serial này (ro.serialno hoặc trong partition; không phân biệt hoa/thường) => KHÔNG ghi lại.
+  #     Đồng thời kiểm tra serial đó có đang gán cho Chip ID KHÁC trong sổ (2 máy trùng serial) => báo lỗi.
+  local part; part="$(_di_part_serial)"
+  if [ "${s^^}" = "${old^^}" ] || [ "${s^^}" = "${part^^}" ]; then
+    idreg_claim SERIAL "$s" "$chip" "$old" 0 check; rc=$?
+    if [ $rc -eq 1 ]; then
+      _di_banner FAIL "SERIAL $s CỦA MÁY NÀY TRÙNG VỚI THIẾT BỊ KHÁC: $IDR_MSG"
+      _di_log WRITE_SERIAL "$chip" "$old" "$s" "BLOCKED(duplicate on other device)"; return 1
+    fi
+    if [ "${s^^}" = "${old^^}" ]; then
+      _di_banner WARN "THIẾT BỊ ĐÃ CÓ SERIAL $old - KHÔNG GHI LẠI"
+      _di_log WRITE_SERIAL "$chip" "$old" "$s" "SKIPPED(same serial)"
+    else
+      _di_banner WARN "SERIAL $part ĐÃ GHI VÀO PARTITION RỒI (ro.serialno hiện: ${old:-trống}) - CHỈ CẦN REBOOT"
+      _di_log WRITE_SERIAL "$chip" "$old" "$s" "SKIPPED(already written, reboot needed)"
+    fi
+    return 1
+  fi
+  # (2) Chống trùng: Serial đã gán cho Chip ID khác => từ chối; máy này đã có Serial khác => bắt gõ GHIDE
+  local force=0 haveold=0
+  [[ "$old" =~ ^[A-Za-z0-9_-]{1,32}$ ]] && [ "$old" != unknown ] && [ "$old" != "$s" ] && haveold=1
+  idreg_claim SERIAL "$s" "$chip" "$old" 0 check; rc=$?
+  if [ $rc -eq 1 ]; then _di_banner FAIL "TỪ CHỐI GHI SERIAL: $IDR_MSG"; _di_log WRITE_SERIAL "$chip" "$old" "$s" "BLOCKED(duplicate/policy)"; return 1; fi
+  if [ $rc -eq 2 ] || [ $haveold -eq 1 ]; then
+    idreg_confirm_override "Thiết bị (Chip ID ${chip:-?}) đã có Serial '${old:-?}'${IDR_MSG:+ ($IDR_MSG)}. Ghi đè bằng '$s'?" \
+      || { _di_banner WARN "ĐÃ HỦY: không ghi đè Serial đang có"; _di_log WRITE_SERIAL "$chip" "$old" "$s" "CANCELLED(override)"; return 1; }
+    force=1
+  fi
+  idreg_claim SERIAL "$s" "$chip" "$old" "$force" claim; rc=$?
+  if [ $rc -ne 0 ]; then _di_banner FAIL "TỪ CHỐI GHI SERIAL: $IDR_MSG"; _di_log WRITE_SERIAL "$chip" "$old" "$s" "BLOCKED(duplicate/policy)"; return 1; fi
+  IDR_CLAIMED_SERIAL=1
+  # Sao lưu 256 byte đầu partition devinfo vào log trước khi ghi (để khôi phục nếu cần)
+  dilog "devinfo BACKUP trước khi ghi (256 byte hex): $(dev_script -t 20 DEV="$DEVINFO_DEV" <<'EOF2'
+dd if="$DEV" bs=256 count=1 2>/dev/null | od -An -tx1 | tr -s ' \n' ' '
+EOF2
+)"
 #   _di_diag "TRƯỚC khi ghi serial"
 #   _di_src
 #   _di_part "TRƯỚC khi ghi"
   out="$(dev_script -t 30 DEV="$DEVINFO_DEV" SER="$s" <<'EOF2'
 [ -e "$DEV" ] || { echo "NODEV"; exit 2; }
-echo "SERIAL=$SER" > "$DEV" && sync && echo "WRITE_OK"
+# Ghi như "echo SERIAL=... > partition" (không truncate, không đụng byte nào ngoài dòng serial cũ). Nếu serial mới NGẮN hơn
+# serial cũ thì xóa (NUL) phần đuôi của chính dòng serial cũ, để không còn ký tự thừa của serial cũ.
+line="SERIAL=$SER"
+newlen=$(( ${#line} + 1 ))
+head64="$(dd if="$DEV" bs=64 count=1 2>/dev/null | tr '\000' '\n')"
+case "$head64" in
+  SERIAL=*) oldlen=$(( $(printf '%s\n' "$head64" | head -n 1 | wc -c) )) ;;
+  *)        oldlen=0 ;;
+esac
+pad=$(( oldlen - newlen )); [ "$pad" -gt 0 ] || pad=0
+# Giữ lại thông báo lỗi của dd (trước đây 2>/dev/null nên ghi hỏng mà không biết lý do).
+# KHÔNG dùng conv=notrunc: dd của BusyBox trên QLI 1.9 chỉ nhận if/of/bs/count/skip/seek (conv= => in Usage, rc=1). Ghi vào block device vốn không bị cắt nên không cần.
+err="$( { printf '%s\n' "$line"; [ "$pad" -gt 0 ] && dd if=/dev/zero bs=1 count="$pad" 2>/dev/null; true; } | dd of="$DEV" bs=1 2>&1 >/dev/null )"
+rc=$?
+if [ "$rc" -eq 0 ] && sync; then
+  echo "WRITE_OK"
+else
+  # Ghi thất bại: in lý do + trạng thái partition để biết nguyên nhân (đọc trong banner và deviceinfo.log)
+  real="$(readlink -f "$DEV" 2>/dev/null)"; bn="${real##*/}"
+  pd="$(readlink -f "/sys/class/block/$bn" 2>/dev/null)"; pd="${pd%/*}"; pd="${pd##*/}"
+  echo "DD_ERR(rc=$rc): $(printf '%s' "$err" | tr '\n' ' ')"
+  echo "NODE: $(ls -l "$real" 2>&1)"
+  echo "RO: partition=$(cat "/sys/class/block/$bn/ro" 2>&1) disk($pd)=$(cat "/sys/class/block/$pd/ro" 2>&1)"
+  echo "MOUNT: $(grep "$bn" /proc/mounts 2>/dev/null | head -n 1)"
+  echo "DMESG: $(dmesg 2>/dev/null | grep -iE "$bn|$pd|ufs|I/O error|write protect" | tail -n 3 | tr '\n' '|')"
+  exit 1
+fi
 EOF2
 )"
   dilog "lệnh ghi (echo SERIAL=$s > $DEVINFO_DEV) trả về: '$out'"
@@ -102,7 +175,7 @@ EOF2
     _di_banner FAIL "KHÔNG THẤY $DEVINFO_DEV TRÊN THIẾT BỊ"; _di_log WRITE_SERIAL "$chip" "$old" "$s" "FAIL(no devinfo)"; return 1
   fi
   if ! printf '%s' "$out" | grep -q WRITE_OK; then
-    _di_banner FAIL "GHI SERIAL THẤT BẠI: $(printf '%s' "$out" | head -c 120)"; _di_log WRITE_SERIAL "$chip" "$old" "$s" "FAIL(write)"; return 1
+    _di_banner FAIL "GHI SERIAL THẤT BẠI: $(printf '%s' "${out:-không có thông báo lỗi}" | tr '\n' ' ' | head -c 200)"; _di_log WRITE_SERIAL "$chip" "$old" "$s" "FAIL(write)"; return 1
   fi
   # Đọc lại thẳng từ partition (ro.serialno chưa đổi cho tới khi reboot)
   chk="$(dev_script -t 30 DEV="$DEVINFO_DEV" <<'EOF2'

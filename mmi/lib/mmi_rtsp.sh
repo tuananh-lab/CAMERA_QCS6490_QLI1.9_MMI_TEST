@@ -1,6 +1,6 @@
 #!/bin/bash
 # =============================================================================
-#  mmi_rtsp.sh - bật / kiểm tra / xem stream RTSP của camera (dùng cho 9.3 và Lens)
+#  mmi_rtsp.sh - bật / kiểm tra / xem stream RTSP của camera (dùng cho 9.5 và Lens)
 #    rtsp_start <w> <h>        bật gst-rtsp-server trên thiết bị, chờ mở cổng
 #    rtsp_check <w> <h>        nhận stream bằng ffmpeg: codec, độ phân giải, fps
 #    rtsp_view / rtsp_stop_viewer   mở / đóng cửa sổ xem (ffplay hoặc vlc) trên PC
@@ -9,7 +9,7 @@
 #  Theo tài liệu QCS6490-CameraBullet-Stream: 2 tiến trình trên thiết bị
 #    gst-rtsp-server -p 8900 -a <IP> -m /live "( udpsrc name=pay0 port=8554 ... )"   (server, nhận RTP qua UDP)
 #    gst-launch-1.0 qtiqmmfsrc ... ! rtph264pay pt=96 ! udpsink host=<IP> port=8554  (nguồn camera)
-#  Lỗi để lại trong $RTSP_MSG. Camera chỉ mở được bởi MỘT tiến trình: 9.1/9.2 phải tắt RTSP trước.
+#  Lỗi để lại trong $RTSP_MSG. Camera chỉ mở được bởi MỘT tiến trình: 9.1-9.4 phải tắt RTSP trước.
 # =============================================================================
 RTSP_ACTIVE=0; RTSP_RES=""; RTSP_VIEWER_PID=""; RTSP_HOOKED=0; RTSP_MSG=""; RTSP_INFO=""
 : "${RTSP_VIEWER_WAIT_S:=2}"      # chờ ngầm (không hiển thị) sau khi mở VLC/ffplay để biết nó có chạy được không (giây)

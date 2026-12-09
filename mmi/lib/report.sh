@@ -24,7 +24,10 @@ devlog_match() {   # <chip id> <mac>: in ra đường dẫn thư mục của l�
   [ -f "$ptr" ] || return 0
   d="$(sed -n 's/^DIR=//p' "$ptr" | head -n 1)"; c="$(sed -n 's/^CHIP=//p' "$ptr" | head -n 1)"; m="$(sed -n 's/^MAC=//p' "$ptr" | head -n 1)"
   [ -n "$d" ] && [ -d "$REPORT_ROOT/$d" ] || return 0
-  if [ -n "$1" ] && [ "$1" = "$c" ]; then echo "$REPORT_ROOT/$d"; return 0; fi
+  if [ -n "$1" ] && [ -n "$c" ]; then     # cả hai có Chip ID: Chip ID quyết định (khác nhau = thiết bị khác, dù trùng MAC)
+    [ "$1" = "$c" ] && echo "$REPORT_ROOT/$d"
+    return 0
+  fi
   if [ -n "$2" ]; then case " $m " in *" $2 "*) echo "$REPORT_ROOT/$d" ;; esac; fi
   return 0
 }
@@ -80,6 +83,7 @@ finish_report() {
   REPORT_DONE=1
   if [ "${ABORTED:-0}" = 1 ]; then verdict="INCOMPLETE (bị dừng giữa chừng, chưa chạy hết)"
   elif [ "$CNT_FAIL" -gt 0 ]; then verdict="FAIL"
+  elif [ $((CNT_PASS + CNT_FAIL + CNT_SKIP)) -eq 0 ]; then verdict="INCOMPLETE (không có mục nào được chạy: nhóm chỉ có mục clusteronly? dùng --cluster hoặc --case)"
   elif [ "$CNT_SKIP" -eq 0 ]; then verdict="PASS"
   else verdict="CHƯA ĐỦ (còn mục SKIP)"; fi
   {
@@ -87,7 +91,9 @@ finish_report() {
     echo "------------------------------------------------------------------"
     if [ -s "$RESULT_TSV" ]; then
       if command -v column >/dev/null; then
-        printf 'Mục\tNhóm\tTên\tKết quả\tChi tiết\n' | cat - "$RESULT_TSV" | column -t -s $'\t'
+        # TEST_COM.sh đặt LC_ALL=C cho cả tiến trình; ở locale C, column báo "Invalid or incomplete multibyte" với chữ có dấu => ép UTF-8, lỗi thì in bảng thô
+        { printf 'Mục\tNhóm\tTên\tKết quả\tChi tiết\n' | cat - "$RESULT_TSV" | LC_ALL=C.UTF-8 column -t -s $'\t'; } 2>/dev/null \
+          || printf 'Mục\tNhóm\tTên\tKết quả\tChi tiết\n' | cat - "$RESULT_TSV"
       else
         printf 'Mục\tNhóm\tTên\tKết quả\tChi tiết\n' | cat - "$RESULT_TSV"
       fi
@@ -144,6 +150,7 @@ make_html_report() {
     echo "DEV_ID=$DEV_ID"
     echo "MAC_IFACE=${MAC_IFACE:-}"
     echo "HSP_ID=${HSP_ID:--}"
+    echo "QR_ONLINE=${REPORT_QR_ONLINE:-1}"
     echo "CLUSTER=${CLUSTER_NAME:-}"
     echo "CPU=${DEV_CPU:-?}"
     echo "CONNECTION=$(tp_describe)"

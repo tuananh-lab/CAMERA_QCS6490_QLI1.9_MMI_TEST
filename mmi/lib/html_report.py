@@ -60,6 +60,11 @@ if hsp_id and hsp_id != "-":
     hsp_block = ('<div class="idlabel">HSPTek ID</div><div class="serial">%s</div>' % e(hsp_id))
 
 dev_id = g("DEV_ID", "unknown")
+from urllib.parse import quote
+qr_img = ""
+if g("QR_ONLINE", "1") != "0":      # REPORT_QR_ONLINE=0 (config.sh): không nạp QR từ Internet
+    qr_img = ('<img class="qr" src="https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=%s" alt="QR %s" '
+              'onerror="this.hidden=true">' % (quote(dev_id, safe=""), e(dev_id)))
 log = read(os.path.join(report_dir, "run.log"))
 header = (
     "===== HSPTEK MMI TEST REPORT =====\n"
@@ -88,7 +93,7 @@ page = """<!DOCTYPE html>
   </div>
 
   <section class="tag">
-    <img class="qr" src="https://api.qrserver.com/v1/create-qr-code/?size=220x220&data={dev_q}" alt="QR {dev}" onerror="this.hidden=true">
+    {qr_img}
     <div>
       {hsp_block}
       <div class="idlabel">Device ID</div>
@@ -132,7 +137,7 @@ page = """<!DOCTYPE html>
 """.format(
     cluster_txt=(" &middot; Cụm " + e(g("CLUSTER"))) if g("CLUSTER") else "",
     code=e(g("PRODUCT_CODE")), pname=e(g("PRODUCT_NAME")), hsp=e(hsp_id if hsp_id != "-" else ""),
-    dev=e(dev_id), dev_q=e(dev_id), verdict=e(verdict), vclass=vclass,
+    dev=e(dev_id), qr_img=qr_img, verdict=e(verdict), vclass=vclass,
     css=read(os.path.join(here, "report.css")), hsp_block=hsp_block,
     start=e(g("START_TEXT")), duration=fmt_dur(g("DURATION_S", "0")), cpu=e(g("CPU", "?")),
     conn=e(g("CONNECTION")), p=e(g("PASS", "0")), f=e(g("FAIL", "0")), s=e(g("SKIP", "0")),

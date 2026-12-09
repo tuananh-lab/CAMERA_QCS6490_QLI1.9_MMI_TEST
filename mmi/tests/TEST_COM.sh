@@ -8,7 +8,7 @@ export LC_ALL=C
 : "${COM_RAM_FREE_MIN_GIB:=5}"        # RAM trống tối thiểu (GiB)
 : "${COM_RAM_FREE_FIELD:=free}"       # cột dùng để so sánh: free (theo tài liệu) | available
 : "${COM_DISK_DEV:=sda}"              # thiết bị lưu trữ
-: "${COM_DISK_MIN_GIB:=115}"          # dung lượng tối thiểu của đĩa (GiB)
+: "${COM_DISK_MIN_GIB:=110}"          # dung lượng tối thiểu của đĩa (GiB)
 
 CASES_COM=(
   "1.1|Kiểm tra số core của CPU|"

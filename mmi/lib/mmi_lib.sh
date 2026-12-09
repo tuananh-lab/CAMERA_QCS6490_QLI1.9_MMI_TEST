@@ -119,7 +119,9 @@ pc_ip() { ip -4 route get "$DEVICE_IP" 2>/dev/null | sed -n 's/.* src \([0-9.]*\
 
 iperf_server_start() {
   command -v iperf3 >/dev/null || return 1
-  pgrep -x iperf3 >/dev/null && return 0
+  # Server đã chạy sẵn? kiểm đúng cổng $IPERF_PORT đang LISTEN (không coi mọi tiến trình iperf3, kể cả client treo, là server)
+  if command -v ss >/dev/null; then ss -ltn "sport = :$IPERF_PORT" 2>/dev/null | grep -q LISTEN && return 0
+  else pgrep -x iperf3 >/dev/null && return 0; fi
   iperf3 -s -p "$IPERF_PORT" >/dev/null 2>&1 &
   IPERF_PID=$!
   on_cleanup "kill $IPERF_PID"

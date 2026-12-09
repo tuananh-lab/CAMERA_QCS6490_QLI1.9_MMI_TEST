@@ -1,7 +1,9 @@
 # HSP-117 Camera Bullet (QCS6490, QLI 1.9) - MMI TEST
 
 Chạy trên **PC Ubuntu**, kết nối camera qua **adb IP** (mặc định) hoặc **ssh**.
-12 nhóm, 46 mục (NVME 3.1-3.3, SD_CARD 6.1-6.3 và 10.2 WSA chỉ chạy khi test cụm hoặc `--case`, không chạy trong `--all`).
+15 nhóm, 53 mục. Nút **MMI Test 117** (`--all`) chạy **36 mục**: các mục cờ `clusteronly` (NVME 3.1-3.3, GPS 4.2-4.5,
+SD_CARD 6.1-6.3, 10.2 WSA, RS485 13.1-13.2, EEPROM 14.1-14.2, WATCHDOG 15.1-15.2; ba nhóm cuối mới là khung, logic chưa viết) không chạy trong `--all` vì bộ mockup full không có các phần này / GPS cần ngoài trời. Các mục đó chỉ chạy khi
+test **cụm** (chỉ các mục có trong `CLUSTER_*_CASES` của `config.sh`) hoặc chọn thẳng bằng `--case` (GPS 4.2-4.5, 3.2/3.3, 6.2/6.3 chỉ chạy bằng `--case`).
 
 ## 1. Chạy test (người vận hành)
 
@@ -13,12 +15,14 @@ Chạy trên **PC Ubuntu**, kết nối camera qua **adb IP** (mặc định) ho
 
      | Cụm          | Nội dung              |
      |--------------|-----------------------|
+     | POWER        | Mạch nguồn            |
      | CARRIER-KIMQ | Mạch carrier + KIMQ   |
      | IMAGE-SENSOR | Mạch image sensor     |
      | LED          | LED driver + IR/Laser |
 
-3. Trong terminal: nhập IP camera (gõ số cuối, ví dụ `28` = 192.168.1.28; Enter = IP lần trước),
-   rồi quét/nhập **số tem HSPTek** (bắt buộc).
+3. IP camera là **IP tĩnh mặc định nạp sẵn trong OS** của tất cả thiết bị, khai báo một dòng `DEVICE_IP` trong `config.sh`; terminal
+   **không hỏi IP** (đổi tạm: `--ip 28` hoặc `DEVICE_IP=...`). Vì mọi máy cùng IP nên **mỗi trạm chỉ cắm MỘT camera lên mạng tại một thời điểm**.
+   Tool hỏi **số tem HSPTek** (quét/nhập, bắt buộc).
 4. Làm theo hướng dẫn trên màn hình. Khi tool hiện khung **▶ CẦN NGƯỜI TEST ĐÁNH GIÁ**:
    nhìn/nghe rồi nhập **Y = ĐẠT** hoặc **N = KHÔNG ĐẠT** (không có phím bỏ qua).
 5. Cuối lượt có banner **PASS** (xanh) / **FAIL** (đỏ). Báo cáo nằm trong thư mục `reports/`
@@ -37,30 +41,30 @@ Máy PC mới: `bash setup_pc.sh` (tự kiểm tra/cài adb, iperf3, ffmpeg, vlc
 |------------|------------------------------------------------------------------------------|
 | 2 ETHERNET | PC cùng mạng với camera (PC tự bật iperf3 server)                            |
 | 3 NVME     | Chỉ chạy khi test cụm / `--case`. Lắp NVMe, không có thì mục FAIL            |
-| 4 GPS      | Đặt ăng-ten ngoài trời, nhìn thấy bầu trời. Trong nhà 4.2-4.5 sẽ FAIL        |
-| 5 RTC      | 5.4/5.5: tool dừng chờ bạn rút/cấp nguồn; 5.5 rút cáp Ethernet trước, cắm lại sau |
+| 4 GPS      | 4.1 chạy trong nhà. 4.2-4.5 chỉ chạy bằng `--case` và cần ăng-ten ngoài trời (trong nhà sẽ FAIL) |
+| 5 RTC      | 5.4: tool dừng chờ bạn rút cáp Ethernet + rút nguồn, cấp nguồn lại, rồi cắm lại Ethernet |
 | 6 SD_CARD  | Chỉ chạy khi test cụm / `--case`. Cắm thẻ SD, không có thì mục FAIL          |
-| 8 ALARM_IO | Đứng gần camera để nghe tiếng rơ-le "tạch tạch"                              |
-| 9 CAMERA   | PC có màn hình (tool tự mở VLC xem RTSP). Đặt vật có chi tiết trước ống kính |
-| 10 AUDIO   | Line In nối sẵn với cổng ra âm thanh PC (tool tự phát tone 1 kHz); Line Out cắm loa |
+| 8 ALARM_IO | 8.1: chuẩn bị tool cấp 12V, sau bước kiểm tra mức cao tool nhắc từng chân (ALARM_IN1, rồi ALARM_IN2): cắm tool kéo lên 12V trong 5s (`ALARM_IN_WAIT_S`). 8.2: đứng gần camera để nghe tiếng rơ-le "tạch tạch" |
+| 9 CAMERA   | PC có màn hình (tool tự mở VLC xem RTSP; ảnh 9.1/9.2 hiện `CAM_PHOTO_VIEW_S` = 5s rồi tự đóng, sau đó mới hỏi Y/N). Đặt vật có chi tiết trước ống kính |
+| 10 AUDIO   | Line In nối sẵn với cổng ra âm thanh PC (tool tự phát tone 1 kHz); Line Out nối sẵn tai nghe. Terminal chỉ hiện lời dẫn cho người test, output lệnh ghi vào log |
 | 11 LENS    | Như CAMERA (xem hình qua RTSP). Mỗi lệnh set lens có trễ 1 giây (xem mục 6)  |
 
 ## 3. Quy tắc kết quả
 
 - Mỗi mục chỉ **PASS** hoặc **FAIL**. Mục không thực hiện được (thiếu thiết bị/tool, chưa xác nhận,
   mất kết nối) đều tính **FAIL** kèm lý do "Không thực hiện được: ...".
-- **5.4/5.5 (rút nguồn)** chạy cùng `--all`; tool dừng chờ người test rút/cấp nguồn rồi nhấn Enter
-  (5.5: rút cáp Ethernet trước khi rút nguồn, cắm lại sau khi cấp nguồn). Chạy không có người
-  (`MMI_NONINTERACTIVE=1`) thì hai mục này FAIL vì không thực hiện được.
+- **5.4 (rút nguồn; gộp 4.4 + 4.5 trong tài liệu: giữ giờ RTC và đồng bộ không internet, chỉ một lần rút nguồn)** chạy cùng `--all`; tool dừng chờ người test
+  rút cáp Ethernet + rút nguồn, cấp nguồn lại, rồi cắm lại Ethernet. Chạy không có người (`MMI_NONINTERACTIVE=1`) thì mục này FAIL vì không thực hiện được.
 - Bị dừng giữa chừng (Ctrl-C, tắt terminal): tool khôi phục thiết bị và vẫn xuất báo cáo,
   kết luận **INCOMPLETE** (không bao giờ là PASS).
-- Mất kết nối quá `CONNECT_TIMEOUT` (10s): mục đang chạy ghi FAIL, dừng test, vẫn xuất báo cáo.
+- Lượt chạy mà **không mục nào được chạy** (ví dụ `--group NVME`, toàn mục `clusteronly`) có kết luận **INCOMPLETE**, không bao giờ PASS.
+- Mất kết nối (adb: thử 10s, `adb disconnect` + connect lại thêm 10s, vẫn không được thì timeout; `CONNECT_TIMEOUT`): mục đang chạy ghi FAIL, dừng test, vẫn xuất báo cáo.
 - **Kiểm tra I2C trước**: mục dùng I2C (RTC, SHT4x, Lens, TPM) trước hết dò thiết bị trên bus
   bằng `i2cdetect`. Không thấy thiết bị thì mục FAIL ngay, không chạy tiếp.
 
 | Thiết bị | Bus I2C | Địa chỉ | Các mục     |
 |----------|---------|---------|-------------|
-| RTC      | i2c-1   | 0x51    | 5.1 - 5.6   |
+| RTC      | i2c-1   | 0x51    | 5.1 - 5.5   |
 | SHT4x    | i2c-1   | 0x44    | 12.4, 12.5  |
 | Lens     | i2c-1   | 0x1c    | 11.1 - 11.7 |
 | TPM      | i2c-13  | 0x2e    | 7.1, 7.2    |
@@ -110,12 +114,14 @@ Khi ghi serial/MAC không ăn, gửi file `deviceinfo.log` để tra nguyên nh�
 ## 5. An toàn dữ liệu / thiết bị
 
 - Các thay đổi trên thiết bị (giờ hệ thống + RTC, GPIO alarm, pipewire, RTSP, iperf3 server)
-  đều được khôi phục khi kết thúc hoặc Ctrl-C. Riêng 5.4/5.5 tạm tắt dịch vụ đồng bộ giờ
+  đều được khôi phục khi kết thúc hoặc Ctrl-C. Riêng 5.4 tạm tắt dịch vụ đồng bộ giờ
   (timesyncd/chronyd/ntpd, danh sách ghi ở `/etc/mmi_ntp_svcs`) và bật lại sau khi đọc xong;
-  nếu bị ngắt giữa chừng, lần chạy RTC kế tiếp tự bật lại.
+  nếu bị ngắt giữa chừng, **đầu lượt chạy kế tiếp** (bất kỳ nhóm nào) tool tự bật lại các dịch vụ đó.
 - **NVMe/SD (3.2, 3.3, 6.2, 6.3):** nếu phân vùng đang mount thì đo bằng file tạm (an toàn).
   Nếu **không mount** thì **ghi/đọc thô trực tiếp thiết bị** (ghi thô sẽ xoá dữ liệu/bảng phân vùng
-  ở đầu đĩa). Chỉ dùng với ổ trắng/ổ test.
+  ở đầu đĩa). Chỉ dùng với ổ trắng/ổ test. Tool tự **từ chối** ghi/đọc thô nếu thiết bị là ổ chứa hệ thống (`root=`), đang làm swap,
+  hoặc `mmcblk` không phải thẻ SD (eMMC); dấu vết ghi vào log (`artifacts/stor_guard_*.txt`).
+- **Ghi Serial/MAC:** có sổ chống trùng + sao lưu trước khi ghi (mục 9).
 - Lens: `lens_manage calib` làm ống kính chạy hết hành trình, bình thường.
 
 ## 6. Cấu hình
@@ -132,6 +138,9 @@ Tất cả trong `config.sh`. Các nhóm biến chính:
   ffplay (`RTSP_VLC_FALLBACK=1`). VLC bị đơ giữa chừng: đặt `RTSP_VIEWER=ffplay`.
 - Lens: `LENS_*`. `LENS_SET_DELAY` (mặc định 1 s) chờ trước mỗi lệnh lens_manage;
   `LENS_STEP_PAUSE` (mặc định 2 s) nghỉ sau mỗi lệnh để quan sát.
+
+Chống trùng MAC/Serial và an toàn ghi (mục 9): `ID_REGISTRY_FILE`, `ID_REGISTRY_ENFORCE`, `MAC_OUI_ALLOWED`, `MAC_ALLOWLIST_FILE`,
+`SERIAL_ALLOWLIST_FILE`, `MAC_DRIVER_REQUIRE`. Báo cáo: `REPORT_QR_ONLINE` (0 = không nạp QR từ Internet). Audio: `AUDIO_PLAY_AMP` (biên độ tone phát ra Line Out/loa).
 
 Biến môi trường:
 
@@ -179,13 +188,19 @@ Mỗi file nhóm có `CASES_<NHÓM>=( "id|tên|cờ" )` và hàm `case_<id>` (d�
 Nhập MAC (ví dụ `74:25:84:C0:0F:06`) vào ô **MAC** → **Write MAC** → xác nhận.
 Hoặc: `./mmi/run_mmi.sh --write-mac 74:25:84:C0:0F:06`.
 
+Interface ghi MAC tự dò trên thiết bị (`enu1u1` = USB LAN7800, rồi `eth0`; đặt cứng bằng `MAC_IFACE`). Mặc định **không reboot tự động**
+(`MAC_REBOOT_AFTER=0`): ghi xong bấm **Reboot Device** rồi **Read Chip ID** để xác nhận.
+
 Luồng (`mmi/lib/mac_write.sh`):
 
 1. Tạo file bin 254 byte từ **file mẫu** `mmi/mac/template.bin` (thay MAC, tự dò kiểu lưu).
 2. Push vào `/data/<MAC>`.
 3. `ethtool -E eth0 magic 0x78A5 offset 0 length 254 < /data/<MAC>`.
 4. Đọc lại EEPROM để so sánh.
-5. **Reboot** rồi kiểm tra `eth0` đã đúng MAC mới.
+5. **Reboot** (khi `MAC_REBOOT_AFTER=1`, hoặc bấm Reboot Device) rồi kiểm tra interface đã đúng MAC mới.
+
+Trước bước 1 tool kiểm tra: định dạng MAC, OUI (`MAC_OUI_ALLOWED`), driver NIC (`MAC_DRIVER_REQUIRE`), **MAC đã gán cho thiết bị khác chưa** (mục 9),
+và sao lưu EEPROM hiện tại (hex) vào `deviceinfo.log`.
 
 Ghi chú:
 
@@ -198,3 +213,31 @@ Ghi chú:
   "đã ghi, chưa kiểm tra được"; tìm IP mới rồi kiểm tra `cat /sys/class/net/eth0/address`.
 - Không reboot tự động: `MAC_REBOOT_AFTER=0`.
 - Log đọc/ghi thông tin thiết bị xem mục 4.
+
+## 8b. Lưu ý LAN sản xuất nội bộ và các thay đổi gần đây
+
+- **Không cần Internet.** Mục **5.5** (đồng bộ RTC) dùng **NTP server trong LAN**: mặc định là IP của PC (`RTC_NTP_SERVER` rỗng), PC cần chạy NTP:
+  `sudo apt install chrony`, thêm vào `/etc/chrony/chrony.conf`: `allow 192.168.1.0/24` và `local stratum 10`, rồi `sudo systemctl restart chrony`.
+  Có NTP server riêng trong LAN thì đặt `RTC_NTP_SERVER=<IP>`. Tool tự kiểm tra server trả lời (UDP 123) và thiết bị ping được server trước khi chạy.
+  5.5 chỉ trỏ `systemd-timesyncd` vào server đó tạm thời (drop-in `/etc/systemd/timesyncd.conf.d/99-mmi.conf`, gỡ ngay sau bài).
+- **Camera tách riêng từng độ phân giải:** 9.1 ảnh 1080p, 9.2 ảnh 4K, 9.3 video 1080p, 9.4 video 4K, 9.5 RTSP. Mỗi mục đánh giá xong mới sang mục kế tiếp.
+  Cụm IMAGE-SENSOR chạy 9.1, 9.2, 9.5 (như trước: ảnh + RTSP).
+- **Kết nối adb:** thử connect 10s; chưa được thì `adb disconnect` rồi connect lại thêm 10s; vẫn không được thì timeout. Không còn fix bằng ssh restart adbd.
+- **Giao diện:** ô chọn adb/ssh hiện xanh dương ngay khi mở tool.
+
+## 9. Chống ghi trùng MAC / Serial
+
+MAC và Serial do sản xuất nhập tay từ file cấp phát nên tool giữ một **sổ đăng ký** (`registry/id_registry.csv`, đổi bằng `ID_REGISTRY_FILE`):
+
+- Mỗi lần **Write MAC / Write Serial** tool kiểm tra trong sổ rồi **giữ chỗ** giá trị (RESERVED) trước khi ghi, ghi + đọc lại đạt thì thành OK.
+  Giá trị đã gán cho **Chip ID khác** => **TỪ CHỐI ghi** (banner đỏ nêu Chip ID đang giữ và thời điểm). Không ghi được sổ => cũng từ chối.
+- Máy này **đã có Serial/MAC khác** (trong sổ hoặc `ro.serialno` hợp lệ): phải gõ **GHIDE** mới ghi đè. Giá trị cũ của máy đó được nhả ra
+  (SUPERSEDED) để máy khác dùng lại. Ghi lại **cùng giá trị** cho cùng máy thì cho phép.
+- Kiểm tra khoá `flock` nên 2 trạm không thể cùng nhận một giá trị. **Nhiều PC/trạm: đặt `ID_REGISTRY_FILE` vào thư mục chia sẻ chung**
+  (nếu mỗi PC một sổ riêng thì chỉ chống trùng trong PC đó). Sao lưu file sổ định kỳ; không xoá khi đang sản xuất.
+- Tuỳ chọn khoá chặt hơn: `MAC_ALLOWLIST_FILE` / `SERIAL_ALLOWLIST_FILE` trỏ tới file sản xuất cấp, chỉ ghi giá trị có trong file;
+  `MAC_OUI_ALLOWED` (mặc định `742584`) bắt lỗi gõ nhầm OUI.
+- Dòng trạng thái `FAIL`/`RESERVED` vẫn giữ chỗ (an toàn, vì có thể đã ghi một phần). Chắc chắn giá trị chưa vào máy nào thì quản lý sửa/xoá dòng đó.
+- Tắt kiểm tra: `ID_REGISTRY_ENFORCE=0` (không khuyến nghị cho sản xuất).
+- Serial mới ngắn hơn serial cũ: tool xoá đúng phần đuôi của dòng serial cũ (không để ký tự thừa). 256 byte đầu partition `devinfo` và
+  EEPROM LAN được sao lưu (hex) vào `deviceinfo.log` trước khi ghi.

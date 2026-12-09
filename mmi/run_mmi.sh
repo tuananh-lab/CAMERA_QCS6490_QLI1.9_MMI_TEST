@@ -3,15 +3,15 @@
 #  run_mmi.sh - điều phối bộ test MMI HSP-117 (chạy trên PC)
 #
 #    ./mmi/run_mmi.sh                    menu chọn nhóm
-#    ./mmi/run_mmi.sh --all              chạy toàn bộ (bỏ qua mục nặng / rút nguồn)
+#    ./mmi/run_mmi.sh --all              chạy toàn bộ trừ mục cờ clusteronly (NVMe, SD, WSA, GPS 4.2-4.5: chỉ chạy khi --cluster / --case)
 #    ./mmi/run_mmi.sh --group RTC,TPM    chạy theo nhóm
 #    ./mmi/run_mmi.sh --write-mac 74:25:84:C0:0F:06   ghi MAC vào thiết bị (xem mmi/lib/mac_write.sh)
 #    ./mmi/run_mmi.sh --read-id          đọc Chip ID (ro.chipid), Serial (ro.serialno), MAC (xem mmi/lib/devinfo.sh)
 #    ./mmi/run_mmi.sh --write-serial ABC12345   ghi Serial vào partition devinfo (cần reboot để áp dụng)
 #    ./mmi/run_mmi.sh --reboot           reboot thiết bị, chờ lên lại, in lại Chip ID / Serial / MAC
 #    ./mmi/run_mmi.sh --cluster LED      chạy theo cụm (CARRIER-KIMQ | IMAGE-SENSOR | LED, xem config.sh)
-#    ./mmi/run_mmi.sh --case 5.3,7.1     chạy mục lẻ (kể cả mục nặng / rút nguồn)
-#    ./mmi/run_mmi.sh --heavy --all      chạy luôn các mục nặng / rút nguồn
+#    ./mmi/run_mmi.sh --case 5.3,7.1     chạy mục lẻ (kể cả mục clusteronly)
+#    ./mmi/run_mmi.sh --heavy --all      (cờ heavy/power hiện chưa mục nào dùng; 5.4/5.5 rút nguồn chạy cùng --all)
 #    ./mmi/run_mmi.sh --list             liệt kê nhóm và mục
 #    ./mmi/run_mmi.sh --setup            kiểm tra / cài tool trên PC (setup_pc.sh) rồi thoát
 #    Tuỳ chọn: --ip <IP|số cuối>  --transport adb|ssh  --skip-setup
@@ -24,6 +24,7 @@ TOOL_DIR="$(cd "$MMI_DIR/.." && pwd)"
 . "$MMI_DIR/lib/mmi_lib.sh"
 . "$MMI_DIR/lib/report.sh"
 . "$MMI_DIR/lib/mmi_rtsp.sh"
+. "$MMI_DIR/lib/idregistry.sh"
 CONN_LOST=0
 
 read -ra ALL_GROUPS <<< "$TEST_GROUPS_ALL"
@@ -105,11 +106,19 @@ precheck() {
   say "Thiết bị : $(tp_describe)   ID: $DEV_ID   uid=$(dev_val 'id -u')"
   local inv="$REPORT_DIR/tool_inventory.txt" t
   : > "$inv"
-  for t in iperf3 fio lspci hwclock timedatectl i2cdetect tpm2_getcap tpm2_pcrread tpm2_hash \
-           tpm2_selftest tpm2_getrandom tinymix agmplay agmcap aplay arecord see_workhorse \
-           ssc_sensor_info gst-launch-1.0 gst-rtsp-server python3 sha1sum pgrep; do
-    if dev_has "$t"; then echo "OK $t" >> "$inv"; else echo "MISSING $t" >> "$inv"; fi
-  done
+  local tools="iperf3 fio lspci hwclock timedatectl i2cdetect tpm2_getcap tpm2_pcrread tpm2_hash tpm2_selftest tpm2_getrandom tinymix agmplay agmcap aplay arecord see_workhorse ssc_sensor_info gst-launch-1.0 gst-rtsp-server python3 sha1sum pgrep" bulk
+  # Kiểm kê trong MỘT lần chạy trên thiết bị (thay cho ~24 lệnh adb riêng); lỗi thì quay về cách cũ từng tool
+  bulk="$(dev_script -t 30 TOOLS="$tools" <<'EOF2'
+for t in $TOOLS; do if command -v "$t" >/dev/null 2>&1; then echo "OK $t"; else echo "MISSING $t"; fi; done
+EOF2
+)"
+  if [ "$(printf '%s\n' "$bulk" | grep -Ec '^(OK|MISSING) ')" -eq "$(printf '%s\n' $tools | grep -c .)" ]; then
+    printf '%s\n' "$bulk" | grep -E '^(OK|MISSING) ' >> "$inv"
+  else
+    for t in $tools; do
+      if dev_has "$t"; then echo "OK $t" >> "$inv"; else echo "MISSING $t" >> "$inv"; fi
+    done
+  fi
   # lens_manage: ưu tiên PATH (/usr/bin sau này), rồi /lens_manage
   LENS_BIN="$(dev_val 'command -v lens_manage || { [ -x /lens_manage ] && echo /lens_manage; }' | head -n 1)"
   if [ -n "$LENS_BIN" ]; then echo "OK lens_manage ($LENS_BIN)" >> "$inv"; else echo "MISSING lens_manage" >> "$inv"; fi
@@ -347,6 +356,7 @@ HSP_ID="${HSP_ID//[^A-Za-z0-9_-]/}"; HSP_ID="${HSP_ID:--}"
 init_report "$DEV_ID"
 REPORT_READY=1
 precheck
+declare -F _rtc_recover_ntp >/dev/null && _rtc_recover_ntp      # lần RTC 5.4/5.5 trước bị ngắt giữa chừng: bật lại dịch vụ đồng bộ giờ
 
 for g in "${SELECTED[@]}"; do
   declare -p "CASES_$g" >/dev/null 2>&1 || { say "${C_R}Không có nhóm: $g${C_0}"; continue; }

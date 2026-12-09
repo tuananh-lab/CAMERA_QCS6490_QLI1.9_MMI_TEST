@@ -1,14 +1,18 @@
 #!/bin/bash
-# 9. Camera Image Sensor. 9.1/9.2: chụp/quay 5s trên thiết bị (/tmp), kéo về PC, kiểm tra bằng ffprobe,
-# rồi mở ảnh/video cho người test xem. 9.3: bật RTSP (gst-rtsp-server), đo codec/độ phân giải/fps bằng ffmpeg
-# rồi mở cửa sổ xem cho người test (không còn tải CPU 100%).
+# 9. Camera Image Sensor. Mỗi độ phân giải là một mục RIÊNG, đánh giá xong 1080p mới đến 4K:
+#   9.1 ảnh 1080p, 9.2 ảnh 4K, 9.3 video 1080p, 9.4 video 4K: chụp/quay trên thiết bị (/tmp), kéo về PC, kiểm tra bằng ffprobe,
+#   rồi mở ảnh/video cho người test xem. 9.5: bật RTSP (gst-rtsp-server), đo codec/độ phân giải/fps bằng ffmpeg
+#   rồi mở cửa sổ xem cho người test (không còn tải CPU 100%).
 : "${CAM_RUN_S:=5}"                # thời gian chụp/quay (giây)
 : "${CAM_BITRATE:=6000000}"
+: "${CAM_PHOTO_VIEW_S:=5}"         # 9.1-9.2: ảnh hiển thị bấy nhiêu giây rồi tự đóng (sau đó mới hỏi Y/N)
 
 CASES_CAMERA=(
-  "9.1|Chụp ảnh 1080p30 và 4K30|manual"
-  "9.2|Quay video 1080p30 và 4K30|manual"
-  "9.3|Stream RTSP|manual"
+  "9.1|Chụp ảnh 1080p30|manual"
+  "9.2|Chụp ảnh 4K30|manual"
+  "9.3|Quay video 1080p30|manual"
+  "9.4|Quay video 4K30|manual"
+  "9.5|Stream RTSP|manual"
 )
 
 # _cam_run <pipeline> <mẫu file trên thiết bị> <file đích trên PC>
@@ -45,7 +49,7 @@ _kv() { printf '%s\n' "$1" | sed -n "s/^$2=//p" | head -n 1; }
 _fps_ok() { awk -v f="$1" 'BEGIN{split(f,a,"/"); if (a[2]+0==0) exit 1; r=a[1]/a[2]; exit !(r>=29 && r<=31)}'; }
 
 # Trước khi chạy camera: calib zoom, focus, iris rồi đặt focus 50 (nét nhất). Chỉ làm 1 lần cho mỗi lần chạy MMI
-# (9.1/9.2/9.3 dùng chung). Lỗi/thiếu lens_manage chỉ cảnh báo, không làm hỏng bài.
+# (9.1-9.5 dùng chung). Lỗi/thiếu lens_manage chỉ cảnh báo, không làm hỏng bài.
 _CAM_FOCUS_DONE=0
 _cam_focus() {
   local c out rc log=""
@@ -63,7 +67,7 @@ _cam_focus() {
 }
 
 # Đặt lại focus 50 NGAY SAU KHI camera đã mở (qtiqmmfsrc mở camera có thể đưa lens về 0, nên focus đặt trước đó bị mất).
-# Dùng cho 9.3 (RTSP); 9.1/9.2 làm việc này ngay trong _cam_run.
+# Dùng cho 9.5 (RTSP); 9.1-9.4 làm việc này ngay trong _cam_run.
 _cam_focus_set() {
   local out rc
   [ -n "${LENS_BIN:-}" ] || return 0
@@ -83,7 +87,13 @@ _cam_need() {
 _view() {
   if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
     case "$1" in
-      *.jpg) xdg-open "$1" >/dev/null 2>&1 & ;;
+      *.jpg)   # ffplay + timeout: tự đóng sau CAM_PHOTO_VIEW_S giây (xdg-open không đóng được cửa sổ). Không có ffplay thì mở bằng xdg-open (phải tự đóng)
+        if command -v ffplay >/dev/null; then
+          say "  Hiển thị ảnh ${CAM_PHOTO_VIEW_S:-5}s rồi tự đóng..."
+          timeout -k 2 "${CAM_PHOTO_VIEW_S:-5}" ffplay -loglevel quiet -x 1280 -window_title "$(basename "$1")" "$1" >/dev/null 2>&1
+        else
+          xdg-open "$1" >/dev/null 2>&1 &
+        fi ;;
       *.mp4) command -v ffplay >/dev/null && timeout $((CAM_RUN_S + 10)) ffplay -autoexit -loglevel quiet "$1" >/dev/null 2>&1 ;;
     esac
   else
@@ -91,60 +101,57 @@ _view() {
   fi
 }
 
-# 9.1: ảnh JPEG 1080p30 và 4K30
-case_9_1() {
-  local res w h name f info bad="" detail="" files=""
+# Chụp ảnh JPEG 30fps độ phân giải $1 x $2 (tên $3): chụp, ffprobe kiểm tra đúng kích thước, mở ảnh cho người test đánh giá
+_cam_photo() {
+  local w="$1" h="$2" name="$3" f info detail
   _cam_need || return 0
-  for res in "1920 1080 1080p" "3840 2160 4k"; do
-    read -r w h name <<< "$res"
-    f="$(artifact "cam_${name}.jpg")"
-    say "  Chụp $name (${w}x${h}) ..."
-    if ! _cam_run "gst-launch-1.0 -e qtiqmmfsrc camera=0 name=camsrc ! image/jpeg,width=$w,height=$h,framerate=30/1 ! multifilesink location=/tmp/mmi_cam_${name}_%d.jpg sync=true async=false max-files=1" \
-                  "/tmp/mmi_cam_${name}_*.jpg" "$f"; then
-      bad="$bad $name($CAM_ERR);"; continue
-    fi
-    info="$(_probe "$f")"
-    if [ "$(_kv "$info" width)" = "$w" ] && [ "$(_kv "$info" height)" = "$h" ]; then
-      detail="$detail $name: $(_kv "$info" width)x$(_kv "$info" height), $(stat -c %s "$f") byte;"; files="$files $f"
-    else
-      bad="$bad $name(kích thước $(_kv "$info" width)x$(_kv "$info" height), cần ${w}x${h});"
-    fi
-  done
-  if [ -n "$bad" ]; then tc_fail "$bad"; return 0; fi
-  for f in $files; do _view "$f"; done
-  tc_manual "Ảnh 1080p và 4K rõ nét, màu/độ sáng bình thường, không méo/sọc/mất góc?" \
-            "Ảnh đúng kích thước:$detail người test xác nhận chất lượng" "Người test xác nhận ảnh KHÔNG đạt:$detail"
+  f="$(artifact "cam_${name}.jpg")"
+  say "  Chụp ảnh $name (${w}x${h}) ..."
+  if ! _cam_run "gst-launch-1.0 -e qtiqmmfsrc camera=0 name=camsrc ! image/jpeg,width=$w,height=$h,framerate=30/1 ! multifilesink location=/tmp/mmi_cam_${name}_%d.jpg sync=true async=false max-files=1" \
+                "/tmp/mmi_cam_${name}_*.jpg" "$f"; then
+    tc_fail "$name: $CAM_ERR"; return 0
+  fi
+  info="$(_probe "$f")"
+  if [ "$(_kv "$info" width)" = "$w" ] && [ "$(_kv "$info" height)" = "$h" ]; then
+    detail="$(_kv "$info" width)x$(_kv "$info" height), $(stat -c %s "$f") byte"
+  else
+    tc_fail "$name: kích thước $(_kv "$info" width)x$(_kv "$info" height), cần ${w}x${h}"; return 0
+  fi
+  _view "$f"
+  tc_manual "Ảnh $name rõ nét, màu/độ sáng bình thường, không méo/sọc/mất góc?" \
+            "Ảnh $name đúng kích thước: $detail; người test xác nhận chất lượng" "Người test xác nhận ảnh $name KHÔNG đạt: $detail"
 }
 
-# 9.2: video H.264 1080p30 và 4K30
-case_9_2() {
-  local CAM_RUN_S="${CAM_VIDEO_RUN_S:-10}"      # 9.2: thời gian quay (cấu hình CAM_VIDEO_RUN_S trong config.sh)
-  local res w h name f info bad="" detail="" files="" fps
+# Quay video H.264 30fps độ phân giải $1 x $2 (tên $3): quay, ffprobe kiểm tra codec/kích thước/fps, mở video cho người test đánh giá
+_cam_video() {
+  local CAM_RUN_S="${CAM_VIDEO_RUN_S:-10}"      # thời gian quay (cấu hình CAM_VIDEO_RUN_S trong config.sh)
+  local w="$1" h="$2" name="$3" f info fps detail
   _cam_need || return 0
-  for res in "1920 1080 1080p" "3840 2160 4k"; do
-    read -r w h name <<< "$res"
-    f="$(artifact "cam_${name}.mp4")"
-    say "  Quay $name (${w}x${h}) ${CAM_RUN_S}s ..."
-    if ! _cam_run "gst-launch-1.0 -e qtiqmmfsrc name=camsrc camera=0 ! video/x-raw,format=NV12,width=$w,height=$h,framerate=30/1,interlace-mode=progressive,colorimetry=bt601 ! v4l2h264enc capture-io-mode=4 output-io-mode=5 extra-controls=\"controls,video_bitrate=$CAM_BITRATE,video_bitrate_mode=0;\" ! h264parse ! mp4mux ! filesink location=/tmp/mmi_cam_${name}.mp4" \
-                  "/tmp/mmi_cam_${name}.mp4" "$f"; then
-      bad="$bad $name($CAM_ERR);"; continue
-    fi
-    info="$(_probe "$f")"; fps="$(_kv "$info" avg_frame_rate)"
-    if [ "$(_kv "$info" codec_name)" = "h264" ] && [ "$(_kv "$info" width)" = "$w" ] && [ "$(_kv "$info" height)" = "$h" ] && _fps_ok "$fps"; then
-      detail="$detail $name: h264 ${w}x${h} $(awk -F/ '{printf "%.1f", $1/$2}' <<< "$fps") fps, $(stat -c %s "$f") byte;"; files="$files $f"
-    else
-      bad="$bad $name(codec=$(_kv "$info" codec_name) $(_kv "$info" width)x$(_kv "$info" height) fps=$fps; cần h264 ${w}x${h} 30fps);"
-    fi
-  done
-  if [ -n "$bad" ]; then tc_fail "$bad"; return 0; fi
-  for f in $files; do _view "$f"; done
-  tc_manual "Video 1080p và 4K phát mượt, không nháy/sọc/mất góc, hình đúng chất lượng?" \
-            "Video đúng định dạng:$detail người test xác nhận chất lượng" "Người test xác nhận video KHÔNG đạt:$detail"
+  f="$(artifact "cam_${name}.mp4")"
+  say "  Quay video $name (${w}x${h}) ${CAM_RUN_S}s ..."
+  if ! _cam_run "gst-launch-1.0 -e qtiqmmfsrc name=camsrc camera=0 ! video/x-raw,format=NV12,width=$w,height=$h,framerate=30/1,interlace-mode=progressive,colorimetry=bt601 ! v4l2h264enc capture-io-mode=4 output-io-mode=5 extra-controls=\"controls,video_bitrate=$CAM_BITRATE,video_bitrate_mode=0;\" ! h264parse ! mp4mux ! filesink location=/tmp/mmi_cam_${name}.mp4" \
+                "/tmp/mmi_cam_${name}.mp4" "$f"; then
+    tc_fail "$name: $CAM_ERR"; return 0
+  fi
+  info="$(_probe "$f")"; fps="$(_kv "$info" avg_frame_rate)"
+  if [ "$(_kv "$info" codec_name)" = "h264" ] && [ "$(_kv "$info" width)" = "$w" ] && [ "$(_kv "$info" height)" = "$h" ] && _fps_ok "$fps"; then
+    detail="h264 ${w}x${h} $(awk -F/ '{printf "%.1f", $1/$2}' <<< "$fps") fps, $(stat -c %s "$f") byte"
+  else
+    tc_fail "$name: codec=$(_kv "$info" codec_name) $(_kv "$info" width)x$(_kv "$info" height) fps=$fps; cần h264 ${w}x${h} 30fps"; return 0
+  fi
+  _view "$f"
+  tc_manual "Video $name phát mượt, không nháy/sọc/mất góc, hình đúng chất lượng?" \
+            "Video $name đúng định dạng: $detail; người test xác nhận chất lượng" "Người test xác nhận video $name KHÔNG đạt: $detail"
 }
 
-# 9.3: Stream RTSP. Mỗi độ phân giải trong RTSP_TEST_RES: bật server, ffmpeg đo (h264, đúng kích thước, fps),
+case_9_1() { _cam_photo 1920 1080 1080p; }     # ảnh 1080p
+case_9_2() { _cam_photo 3840 2160 4k; }        # ảnh 4K (chỉ chạy sau khi 9.1 đã được đánh giá)
+case_9_3() { _cam_video 1920 1080 1080p; }     # video 1080p
+case_9_4() { _cam_video 3840 2160 4k; }        # video 4K
+
+# 9.5: Stream RTSP. Mỗi độ phân giải trong RTSP_TEST_RES: bật server, ffmpeg đo (h264, đúng kích thước, fps),
 # mở VLC và HỎI NGƯỜI TEST NGAY KHI VLC ĐANG MỞ; trả lời xong mới đóng VLC.
-case_9_3() {
+case_9_5() {
   local res w h detail="" bad="" unans=0 y
   tc_need gst-rtsp-server || return 0
   command -v ffmpeg >/dev/null || { tc_skip "PC thiếu ffmpeg (chạy: bash setup_pc.sh)"; return 0; }

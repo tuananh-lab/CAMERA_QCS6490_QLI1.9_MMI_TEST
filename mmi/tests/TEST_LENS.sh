@@ -25,11 +25,11 @@ _lens_seq() {
   _lens_ok || return 0
   if [ "${LENS_NEED_STREAM:-1}" = 1 ]; then
     if ! rtsp_ensure_view "$LENS_RTSP_W" "$LENS_RTSP_H"; then
-      tc_fail "$label: không có stream RTSP để quan sát ($RTSP_MSG) - xem mục 9.3"; return 0
+      tc_fail "$label: không có stream RTSP để quan sát ($RTSP_MSG) - xem mục 9.5"; return 0
     fi
     say "  Stream: $(rtsp_url) -> nhìn cửa sổ video (đặt vật có chi tiết trước camera để đánh giá nét/zoom)"
   fi
-  say "  Quan sát trong lúc chạy: $label"
+  say "  Quan sát LED trong lúc chạy: $label"
   dev_script_live -t "$LENS_CALIB_TIMEOUT" LENS="$LENS_BIN $LENS_I2C" STEPS="$steps" PAUSE="$LENS_STEP_PAUSE" DELAY="$LENS_SET_DELAY" <<'EOF2'
 rc=0
 printf '%s\n' "$STEPS" | tr '|' '\n' > /tmp/mmi_lens_steps

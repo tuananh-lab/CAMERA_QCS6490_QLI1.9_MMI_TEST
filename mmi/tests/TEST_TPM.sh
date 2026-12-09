@@ -19,12 +19,13 @@ case_7_1() {
   n="$(printf '%s\n' "$i2c" | awk '/^[0-9a-f][0-9a-f]:/{for(i=2;i<=NF;i++) if($i!="--") c++} END{print c+0}')"
   found="$(printf '%s\n' "$i2c" | awk '/^[0-9a-f][0-9a-f]:/{for(i=2;i<=NF;i++) if($i!="--") printf "%s ", $i}')"
 
-  [ -n "$dm" ] || why="$why dmesg không có dòng tpm;"
+  # dmesg có thể đã xoay vòng: không có dòng tpm thì chấp nhận nếu /sys/class/tpm/tpm0 có mặt
+  [ -n "$dm" ] || dev_exists /sys/class/tpm/tpm0 || why="$why dmesg không có dòng tpm và không có /sys/class/tpm/tpm0;"
   [ "$n" -gt 0 ] || why="$why i2c-$TPM_I2C_BUS không thấy thiết bị;"
   printf '%s' "$devs" | grep -q '/dev/tpm[0-9]' || why="$why không có /dev/tpm*;"
 
   if [ -z "$why" ]; then
-    tc_pass "dmesg có TPM; i2c-$TPM_I2C_BUS: ${found% }; $(printf '%s' "$devs" | grep -o '/dev/tpm[a-z0-9]*' | tr '\n' ' ' | sed 's/ $//')"
+    tc_pass "TPM nhận (dmesg/sysfs); i2c-$TPM_I2C_BUS: ${found% }; $(printf '%s' "$devs" | grep -o '/dev/tpm[a-z0-9]*' | tr '\n' ' ' | sed 's/ $//')"
   else
     tc_fail "$why"
   fi

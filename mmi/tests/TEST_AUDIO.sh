@@ -8,6 +8,7 @@
 : "${AUDIO_WAV:=}"
 : "${AUDIO_PLAY_FILE:=}"           # nội bộ: file wav (stereo) cần phát qua Line Out thay cho tone (10.3 dùng để phát lại file thu)
 : "${AUDIO_REC_S:=5}"              # thời gian thu âm (giây)
+: "${AUDIO_PLAY_AMP:=12000}"        # biên độ tone phát ra Line Out/loa (tối đa 32767; giảm nếu tai nghe quá to)
 : "${AUDIO_MIN_RMS:=20}"           # file thu có tín hiệu: RMS >= ngưỡng (thang 16-bit)
 : "${AUDIO_TONE_MIN_RATIO:=0.3}"   # 10.3: tỷ lệ năng lượng tại 1 kHz / tổng trong file thu (1.0 = tone sạch); thấp hơn = không thu được tone từ PC
 : "${AUDIO_LINEIN_AMP:=3000}"      # 10.3: biên độ tone PC phát vào Line In (tối đa 32767; 3000 ≈ -21 dBFS). Nhỏ hơn = đỡ to
@@ -40,12 +41,13 @@ _audio_restore() { dev_sh "systemctl start pipewire.service wireplumber.service"
 _audio_tone() {
   local f="${AUDIO_PLAY_FILE:-${AUDIO_WAV:-$MMI_TMP/tone.wav}}"
   if [ -z "$AUDIO_PLAY_FILE" ] && [ -z "$AUDIO_WAV" ]; then
-    python3 - "$f" <<'PY' || return 1
+    python3 - "$f" "${AUDIO_PLAY_AMP:-12000}" <<'PY' || return 1
 import math, struct, sys, wave
+amp = int(sys.argv[2])
 w = wave.open(sys.argv[1], 'wb'); w.setnchannels(2); w.setsampwidth(2); w.setframerate(48000)
 n = 48000 * 5
-w.writeframes(b''.join(struct.pack('<hh', int(12000 * math.sin(2 * math.pi * 1000 * i / 48000)),
-                                  int(12000 * math.sin(2 * math.pi * 1000 * i / 48000))) for i in range(n)))
+w.writeframes(b''.join(struct.pack('<hh', int(amp * math.sin(2 * math.pi * 1000 * i / 48000)),
+                                  int(amp * math.sin(2 * math.pi * 1000 * i / 48000))) for i in range(n)))
 w.close()
 PY
   fi
@@ -115,15 +117,16 @@ PY
 # Dừng tiến trình PC đang phát tone vào Line In (nếu còn)
 _audio_pc_stop() { [ -n "${AUDIO_PC_PID:-}" ] && kill "$AUDIO_PC_PID" 2>/dev/null; AUDIO_PC_PID=""; return 0; }
 
-# Phát file qua loa/Line Out. $1 = nhãn, $2 = câu hỏi người test; script tinymix + agmplay đọc từ stdin (heredoc của hàm gọi)
+# Phát file qua loa/Line Out. $1 = nhãn (vào kết quả báo cáo), $2 = câu hỏi người test, $3 = lời dẫn hiện trên terminal (tuỳ chọn);
+# script tinymix + agmplay đọc từ stdin (heredoc của hàm gọi). Output lệnh trên thiết bị KHÔNG hiện ra terminal (chỉ ghi vào log).
 _audio_play_case() {
-  local label="$1" ask="$2" rc script
+  local label="$1" ask="$2" guide="${3:-}" rc script
   script="$(cat)"        # đọc script từ stdin TRƯỚC: lệnh adb shell bên dưới sẽ nuốt stdin nếu còn dữ liệu
   tc_need tinymix agmplay || return 0
   _audio_tone || { tc_fail "Không tạo/đẩy được file wav lên thiết bị"; return 0; }
   on_cleanup _audio_restore
-  say "  Đang phát (5s) - $label ..."
-  dev_script_live -t 60 <<< "$script"
+  if [ -n "$guide" ]; then say "$guide"; else say "  Đang phát (5s) - $label ..."; fi
+  dev_script -t 60 <<< "$script" >> "${LOG_FILE:-/dev/null}" 2>&1
   rc=$?
   if [ $rc -ne 0 ]; then tc_fail "$label: lệnh phát lỗi (rc=$rc), xem log"; return 0; fi
   tc_manual "$ask" "$label: có âm thanh rõ, không rè/nhiễu" "$label: không có âm thanh hoặc rè/nhiễu"
@@ -156,9 +159,9 @@ EOF2
 }
 
 # Phát /tmp/mmi_tone.wav (tone, AUDIO_WAV hoặc AUDIO_PLAY_FILE) qua Line Out -> tai nghe. $1 = nhãn, $2 = câu hỏi người test
-# Dùng chung cho 10.4 (phát tone) và 10.3 (phát lại file thu)
+# Dùng chung cho 10.4 (phát tone) và 10.3 (phát lại file thu). $3 = lời dẫn hiện trên terminal
 _audio_lineout() {
-  _audio_play_case "$1" "$2" <<'EOF2'
+  _audio_play_case "$1" "$2" "${3:-}" <<'EOF2'
 fail=0
 tm() { tinymix set "$@" >/dev/null 2>&1 || { echo "tinymix lỗi: $*"; fail=1; }; }
 systemctl stop pipewire.service; systemctl stop wireplumber.service
@@ -190,7 +193,9 @@ EOF2
 
 # 10.4: WCD - Line Out (tai nghe hàn sẵn vào Line Out, không cần cắm jack)
 case_10_4() {
-  _audio_lineout "Line Out (WCD)" "Có âm thanh phát ra từ TAI NGHE (Line Out), rõ, không rè/nhiễu?"
+  say "  ${C_B}HƯỚNG DẪN Line Out${C_0}: đeo/áp tai nghe đã nối sẵn với Line Out của thiết bị. Tool sẽ phát tone 1 kHz khoảng 5 giây."
+  _audio_lineout "Line Out (WCD)" "Có âm thanh phát ra từ TAI NGHE (Line Out), rõ, không rè/nhiễu?" \
+    "  ➜ Đang phát tone qua Line Out (~5s) - hãy lắng nghe, rồi trả lời câu hỏi bên dưới."
 }
 
 # Thu âm một đường: _audio_rec <tên: mic_3|mic_1> (đọc script tinymix từ stdin)
@@ -199,7 +204,7 @@ _audio_rec() {
   local_f="$(artifact "$name.wav")"
   dev_script -t $((AUDIO_REC_S + 40)) SECS="$AUDIO_REC_S" OUT="$f" > "$MMI_TMP/rec_$name.log"
   rc=$?
-  cat "$MMI_TMP/rec_$name.log" | tee -a "$LOG_FILE"
+  cat "$MMI_TMP/rec_$name.log" >> "${LOG_FILE:-/dev/null}"      # output lệnh chỉ ghi log, không in ra terminal
   [ $rc -eq 0 ] || return 1
   dev_pull "$f" "$local_f" 60 || return 2
   dev_sh "rm -f $f" >/dev/null 2>&1
@@ -218,8 +223,10 @@ case_10_3() {
   pcwav="${AUDIO_WAV:-$MMI_TMP/linein.wav}"
   if [ -n "$AUDIO_WAV" ]; then use_tone=0
   else _audio_linein_wav $((AUDIO_REC_S + 15)) || { tc_fail "Không tạo được file tone phát vào Line In"; return 0; }; fi
+  say "  ${C_B}HƯỚNG DẪN Line In${C_0}: (1) dây Line In đã nối với cổng ra âm thanh của PC; (2) tai nghe đã nối với Line Out của thiết bị; (3) để âm lượng PC ở mức vừa phải."
+  say "  Tool tự thực hiện: PC phát tone 1 kHz vào Line In -> thiết bị thu ${AUDIO_REC_S}s -> phân tích -> phát lại file thu qua tai nghe để bạn nghe."
   if command -v ffplay >/dev/null; then
-    say "  PC phát $( [ "$use_tone" = 1 ] && echo 'tone 1 kHz' || echo "$AUDIO_WAV" ) vào Line In (âm lượng PC vừa phải)..."
+    say "  ➜ Bước 1/3: PC đang phát tone vào Line In, thiết bị đang thu (${AUDIO_REC_S}s)..."
     ffplay -nodisp -autoexit -loglevel quiet "$pcwav" >/dev/null 2>&1 &
     AUDIO_PC_PID=$!
     sleep 1
@@ -227,7 +234,6 @@ case_10_3() {
     pause_enter "PC không có ffplay: hãy tự phát file $pcwav trên PC (ra cổng nối Line In) rồi nhấn Enter..."
   fi
 
-  say "  Thu AMIC3 (${AUDIO_REC_S}s) ..."
   _audio_rec mic_3 <<'EOF2'
 fail=0
 tm() { tinymix set "$@" >/dev/null 2>&1 || { echo "tinymix lỗi: $*"; fail=1; }; }
@@ -261,13 +267,15 @@ EOF2
       awk -v r="${ratio:-0}" -v m="$AUDIO_TONE_MIN_RATIO" 'BEGIN{exit !(r+0 >= m+0)}' || bad="$bad $n(không thấy tone 1 kHz từ PC: tỷ lệ=${ratio:-?} < $AUDIO_TONE_MIN_RATIO);"
     fi
   done
-  say "  Kết quả phân tích:$info"
+  echo "  Kết quả phân tích:$info" >> "${LOG_FILE:-/dev/null}"      # số liệu phân tích chỉ ghi log + kết quả báo cáo
   if [ -n "$bad" ]; then tc_fail "$bad"; return 0; fi
 
   # Phát lại file thu AMIC3 qua Line Out -> tai nghe để người test nghe (verify đường Line In)
   _wav_mono2stereo "$(artifact mic_3.wav)" "$MMI_TMP/mic_3_st.wav" || { tc_fail "Không chuyển được file thu sang stereo"; return 0; }
   AUDIO_PLAY_FILE="$MMI_TMP/mic_3_st.wav"
+  say "  ➜ Bước 2/3: thu âm và phân tích xong, đạt."
   _audio_lineout "Phát lại file thu Line In qua tai nghe ($info )" \
-    "Nghe lại file thu từ Line In (PC phát tone) qua TAI NGHE: có tone rõ, đều, không rè/nhiễu quá nhiều?"
+    "Nghe lại file thu từ Line In (PC phát tone) qua TAI NGHE: có tone rõ, đều, không rè/nhiễu quá nhiều?" \
+    "  ➜ Bước 3/3: đang phát lại file thu qua TAI NGHE (~5s) - hãy lắng nghe rồi trả lời câu hỏi bên dưới."
   AUDIO_PLAY_FILE=""
 }

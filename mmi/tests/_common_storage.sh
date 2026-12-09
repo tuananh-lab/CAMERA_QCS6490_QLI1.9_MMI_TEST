@@ -22,7 +22,7 @@ _stor_ge() { awk -v a="$1" -v b="$2" 'BEGIN{exit !(a>=b)}'; }
 # - Nếu không mount: ghi/đọc THÔ trực tiếp thiết bị đúng như tài liệu (chỉ cho phép nvme* / mmcblk*).
 _stor_case() {
   local mode="$1" dev="$2" size="$3" job="$4" min="$5" label="$6"
-  local mp target raw note out rc bw
+  local mp target raw note out rc bw t
   case "$dev" in
     /dev/nvme[0-9]*n[0-9]*|/dev/mmcblk[0-9]*) ;;
     *) tc_fail "Từ chối thao tác trên $dev (chỉ cho phép nvme*, mmcblk*)"; return 0 ;;
@@ -30,6 +30,33 @@ _stor_case() {
   mp="$(_stor_mount "$dev")"
   if [ -n "$mp" ]; then target="$mp/.mmi_fio_test"; raw=0; note="file trên $mp"
   else target="$dev"; raw=1; note="thô $dev"; fi
+  # An toàn khi GHI/ĐỌC THÔ (không có phân vùng mount): từ chối nếu thiết bị là ổ hệ thống (root=, swap) hoặc mmcblk không phải thẻ SD
+  # (eMMC). Ổ trắng / thẻ test (kể cả đã có FAT) vẫn chạy như cũ. Dấu vết (loại, chữ ký FS/bảng phân vùng) ghi vào artifacts.
+  if [ "$raw" = 1 ]; then
+    local guard
+    guard="$(dev_script -t 20 DEV="$dev" <<'EOF2'
+d="${DEV##*/}"
+t="$(cat /sys/block/$d/device/type 2>/dev/null)"; [ -n "$t" ] && echo "TYPE=$t"
+r="$(tr ' ' '\n' < /proc/cmdline 2>/dev/null | sed -n 's/^root=//p' | head -n 1)"
+case "$r" in
+  PARTUUID=*) r="/dev/disk/by-partuuid/${r#PARTUUID=}" ;; UUID=*) r="/dev/disk/by-uuid/${r#UUID=}" ;;
+  PARTLABEL=*) r="/dev/disk/by-partlabel/${r#PARTLABEL=}" ;; LABEL=*) r="/dev/disk/by-label/${r#LABEL=}" ;;
+esac
+[ -n "$r" ] && r="$(readlink -f "$r" 2>/dev/null || echo "$r")"
+case "$r" in "$DEV"|"$DEV"p[0-9]*|"$DEV"[0-9]*) echo "ROOTDEV=$r" ;; esac
+grep -qE "^$DEV(p?[0-9]+)? " /proc/swaps 2>/dev/null && echo "SWAP=1"
+echo "SIG=$(lsblk -nr -o FSTYPE,PTTYPE "$DEV" 2>/dev/null | tr -d ' \n')"
+exit 0
+EOF2
+)"
+    save_artifact "stor_guard_${job}.txt" "dev=$dev"$'\n'"$guard"
+    if printf '%s\n' "$guard" | grep -q '^ROOTDEV='; then tc_fail "$label: TỪ CHỐI ghi/đọc thô $dev vì là ổ chứa hệ thống (root=) - $(printf '%s' "$guard" | grep '^ROOTDEV=')"; return 0; fi
+    if printf '%s\n' "$guard" | grep -q '^SWAP=1'; then tc_fail "$label: TỪ CHỐI ghi/đọc thô $dev vì đang dùng làm swap"; return 0; fi
+    case "$dev" in /dev/mmcblk*)
+      t="$(printf '%s\n' "$guard" | sed -n 's/^TYPE=//p' | head -n 1)"
+      if [ -n "$t" ] && [ "$t" != SD ]; then tc_fail "$label: TỪ CHỐI $dev vì không phải thẻ SD (loại=$t, có thể là eMMC). Đặt SD_DEV đúng thẻ SD"; return 0; fi ;;
+    esac
+  fi
   say "  fio $mode $size, $note"
 
   out="$(dev_script -t 900 TARGET="$target" SIZE="$size" JOB="$job" MODE="$mode" RAW="$raw" <<'EOF2'

@@ -19,55 +19,24 @@ tp_ready() {
   [ "$o" = "__ok__" ]
 }
 
-# >>>>>>>>>> TẠM THỜI: lỗi adbd của thiết bị (sau reboot ping được nhưng adb không connect được) >>>>>>>>>>
-# Cách bỏ: đặt ADBD_FIX=0 (config.sh), hoặc comment khối này + 2 khối cùng cặp dấu >>>/<<< trong tp_wait.
-: "${ADBD_FIX:=1}"
-: "${ADBD_FIX_WAIT_S:=30}"      # sau khi restart adbd: thử adb connect lại tối đa số giây này
-: "${ADBD_FIX_AFTER_S:=10}"     # ping được quá số giây này mà adb vẫn không kết nối => ssh vào restart adbd
-_adbd_fix() {
-  local o=(-p "${SSH_PORT:-22}" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR
-           -o ConnectTimeout=8 -o ControlMaster=no -o ControlPath=none) rc
-  say "  ${C_Y}Ping được nhưng adb chưa kết nối: ssh vào restart android-tools-adbd.service (fix tạm lỗi adbd)...${C_0}"
-  if [ -n "${SSH_PASS:-}" ] && command -v sshpass >/dev/null; then
-    SSHPASS="$SSH_PASS" timeout 30 sshpass -e ssh "${o[@]}" "${SSH_USER:-root}@$DEVICE_IP" 'systemctl restart android-tools-adbd.service' 2>&1
-  else
-    timeout 30 ssh -o BatchMode=yes "${o[@]}" "${SSH_USER:-root}@$DEVICE_IP" 'systemctl restart android-tools-adbd.service' 2>&1
-  fi
-  rc=$?
-  [ $rc -eq 0 ] && say "  Đã restart adbd, kết nối adb lại..." || say "  ${C_Y}ssh restart adbd lỗi (rc=$rc): kiểm tra ssh/mật khẩu (SSH_USER, SSH_PASS)${C_0}"
-  sleep 3
-}
-# <<<<<<<<<< hết khối tạm thời <<<<<<<<<<
-
-# tp_wait [timeout_s]: kết nối (lại) cho tới khi shell trả lời. Giới hạn theo ĐỒNG HỒ THẬT:
-# không bao giờ chạy quá timeout_s giây (kể cả khi adb connect bị treo).
+# tp_wait [timeout_s]: kết nối (lại) cho tới khi shell trả lời. Giới hạn theo ĐỒNG HỒ THẬT: không bao giờ chạy quá timeout_s giây.
+# Chia thành các lượt $CONNECT_TIMEOUT giây (mặc định 10s): trong mỗi lượt cứ adb connect + kiểm tra shell; hết lượt mà chưa được
+# thì "adb disconnect" rồi connect lại ở lượt kế tiếp. Lần mở tool / giữa các mục test gọi với 2 x CONNECT_TIMEOUT: không được sau
+# 10s thì ngắt-kết nối lại, thêm 10s nữa vẫn không được thì timeout (chờ reboot dùng timeout dài, lặp ngắt-nối lại mỗi lượt).
 tp_wait() {
-  local to="${1:-60}" end left up=0 fixed=0
+  local to="${1:-60}" win="${CONNECT_TIMEOUT:-10}" end wend left
   end=$((SECONDS + to))
-  while :; do
-    left=$((end - SECONDS)); [ "$left" -gt 0 ] || break
-    tp_connect "$left"
-    left=$((end - SECONDS)); [ "$left" -gt 0 ] || break
-    tp_ready $((left > 8 ? 8 : left)) && return 0
-    timeout 3 "$ADB_BIN" disconnect "$ADB_SERIAL" >/dev/null 2>&1   # dọn kết nối offline
-    # >>> TẠM THỜI (adbd lỗi): ping được >ADBD_FIX_AFTER_S giây mà adb vẫn không connect => ssh restart adbd (1 lần)
-    if [ "${ADBD_FIX:-1}" = 1 ] && [ "$fixed" = 0 ]; then
-      if ping -c 1 -W 1 "$DEVICE_IP" >/dev/null 2>&1; then
-        [ "$up" = 0 ] && up=$SECONDS
-        if [ $((SECONDS - up)) -ge "${ADBD_FIX_AFTER_S:-10}" ]; then fixed=1; _adbd_fix; fi
-      else up=0; fi
-    fi
-    # <<< hết khối tạm thời
-    sleep 1
+  while [ "$SECONDS" -lt "$end" ]; do
+    wend=$((SECONDS + win)); [ "$wend" -gt "$end" ] && wend=$end
+    while [ "$SECONDS" -lt "$wend" ]; do
+      left=$((wend - SECONDS)); tp_connect "$left"
+      left=$((wend - SECONDS)); [ "$left" -gt 0 ] || break
+      tp_ready $((left > 8 ? 8 : left)) && return 0
+      [ "$SECONDS" -lt "$wend" ] && sleep 1
+    done
+    [ "$SECONDS" -lt "$end" ] || break
+    timeout 3 "$ADB_BIN" disconnect "$ADB_SERIAL" >/dev/null 2>&1      # hết lượt: ngắt kết nối cũ (offline), lượt sau connect lại
   done
-  # >>> TẠM THỜI (adbd lỗi): hết thời gian chờ (kể cả lần chờ ngắn CONNECT_TIMEOUT lúc mở tool / giữa các mục test)
-  # mà ping vẫn được nhưng adb không connect => ssh restart adbd 1 lần rồi thử connect lại
-  if [ "${ADBD_FIX:-1}" = 1 ] && [ "$fixed" = 0 ] && ping -c 1 -W 1 "$DEVICE_IP" >/dev/null 2>&1; then
-    _adbd_fix
-    end=$((SECONDS + ${ADBD_FIX_WAIT_S:-30}))      # adbd restart xong có thể cần vài chục giây mới nhận kết nối
-    while [ "$SECONDS" -lt "$end" ]; do tp_connect 3; tp_ready 3 && return 0; sleep 1; done
-  fi
-  # <<< hết khối tạm thời
   return 1
 }
 
@@ -109,7 +78,7 @@ tp_push() { timeout "${3:-120}" "${ADB_CMD[@]}" push "$1" "$2" >/dev/null 2>&1; 
 _adb_tty() { { printf '%s\n' "$1"; sleep 5; } | timeout 15 "${ADB_CMD[@]}" shell -tt 2>&1 | tr -d '\r'; }
 tp_reboot() {
   local step i
-  for step in 'sync; reboot -f' 'reboot' 'echo 1 > /proc/sys/kernel/sysrq; echo b > /proc/sysrq-trigger'; do
+  for step in 'sync; reboot -f' 'reboot' 'sync; echo 1 > /proc/sys/kernel/sysrq; echo b > /proc/sysrq-trigger'; do
     echo "[adb shell -tt] $step"
     _adb_tty "$step" | tail -n 4
     for ((i = 0; i < ${ADB_REBOOT_STEP_S:-12}; i++)); do
