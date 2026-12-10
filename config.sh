@@ -6,7 +6,7 @@
 # =============================================================================
 CFG_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-PRODUCT_NAME="Camera Bullet QCS6490 QLI1.9"
+PRODUCT_NAME="Camera Bullet QCS6490 QLI1.9 V1.0"
 PRODUCT_CODE="HSP-117B"
 
 # ---- Kiểu kết nối: adb (mặc định) hoặc ssh -----------------------------------
@@ -98,7 +98,7 @@ CLUSTERS="POWER CARRIER-KIMQ IMAGE-SENSOR LED"
 
 # Test CỤM (mạch rời, chưa lắp mockup): chỉ mức "nhận", theo tài liệu test cụm
 CLUSTER_POWER_CASES="2.1 2.2 2.3 8.1 8.2"
-CLUSTER_CARRIER_KIMQ_CASES="1.1 1.2 1.3 2.1 2.2 3.1 4.1 5.1 5.2 5.3 6.1 7.1 8.1 8.2 10.1 10.2 10.3 10.4 12.1 12.2 12.3 12.4 12.5 13.1 13.2 14.1 14.2 15.1 15.2"
+CLUSTER_CARRIER_KIMQ_CASES="1.1 1.2 1.3 2.1 2.2 3.1 3.2 3.3 4.1 5.1 5.2 5.3 6.1 6.2 6.3 7.1 8.1 8.2 10.1 10.2 10.3 10.4 12.1 12.2 12.3 12.4 12.5"
 CLUSTER_IMAGE_SENSOR_CASES="9.1 9.2 9.5 11.1 11.2 11.3 11.4 11.5 11.6"
 CLUSTER_LED_CASES="11.7"                                                             # D: LED driver + IR/Laser
 
@@ -172,7 +172,7 @@ CLUSTER_LED_CASES="11.7"                                                        
 # : "${AUDIO_WAV:=}"                 # dùng file wav riêng thay cho tone tự tạo (48 kHz, 16-bit, stereo)
 
 # ---- 8. Alarm IO ---------------------------------------------------------------------------------------------
-: "${ALARM_IN_WAIT_S:=5}"           # 8.1: sau khi kiểm tra mức cao, mỗi chân ALARM_IN chờ tối đa số giây này để người test cắm tool kéo 12V (GPIO phải xuống 0)
+: "${ALARM_IN_WAIT_S:=10}"           # 8.1: sau khi kiểm tra mức cao, mỗi chân ALARM_IN chờ tối đa số giây này để người test cắm tool kéo 12V (GPIO phải xuống 0)
 
 # ---- 13-15. RS485 / EEPROM / Watchdog trên Carrier (khung bài test, logic chưa viết; tham số mặc định nằm trong TEST_RS485/EEPROM/WATCHDOG.sh) ----
 # : "${RS485_TTY:=/dev/ttyHS2}"

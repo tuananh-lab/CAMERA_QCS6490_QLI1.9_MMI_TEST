@@ -136,6 +136,6 @@ idreg_confirm_override() {   # <thông báo>
   local a
   if [ "${MMI_NONINTERACTIVE:-0}" = 1 ] || ! (exec </dev/tty) 2>/dev/null; then say "${C_R}$1 - cần xác nhận trên bàn phím, không có terminal: từ chối.${C_0}"; return 1; fi
   say "${C_Y}$1${C_0}"
-  read -r -p "Gõ GHIDE để GHI ĐÈ, Enter để hủy: " a </dev/tty || return 1
-  [ "$a" = GHIDE ]
+  read -r -p "Ghi đè giá trị đang có? (y/n): " a </dev/tty || return 1
+  case "$a" in y|Y) return 0 ;; *) return 1 ;; esac
 }

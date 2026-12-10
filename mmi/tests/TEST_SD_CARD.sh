@@ -7,9 +7,9 @@
 : "${SD_MIN_READ_MBPS:=}"
 
 CASES_SD_CARD=(
-  "6.1|Kiểm tra nhận SDCARD|clusteronly"
-  "6.2|Kiểm tra ghi|clusteronly"
-  "6.3|Kiểm tra đọc|clusteronly"
+  "6.1|Kiểm tra nhận SDCARD|manual,clusteronly"
+  "6.2|Kiểm tra ghi|manual,clusteronly"
+  "6.3|Kiểm tra đọc|manual,clusteronly"
 )
 
 # In đường dẫn thiết bị SD (rỗng nếu không có)
