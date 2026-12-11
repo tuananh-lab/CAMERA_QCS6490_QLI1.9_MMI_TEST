@@ -6,6 +6,7 @@
 : "${LENS_SET_DELAY:=1}"           # chờ TRƯỚC mỗi lệnh lens_manage (calib/set) để camera ổn định, người test nhìn rõ (giây)
 : "${LENS_STEP_PAUSE:=2}"          # nghỉ SAU mỗi lệnh để quan sát kết quả (giây)
 : "${LENS_CALIB_TIMEOUT:=180}"
+: "${LENS_ZOOM_CALIB_WAIT_S:=5}"   # 11.1: chờ ÂM THẦM sau "calib zoom" (lệnh calib trả về ngay, lens còn calib ở nền nên zoom-set 500 gửi ngay sau đó bị bỏ qua); 0 = không chờ
 
 CASES_LENS=(
   "11.1|Zoom|manual"
@@ -30,7 +31,7 @@ _lens_seq() {
     say "  Stream: $(rtsp_url) -> nhìn cửa sổ video (đặt vật có chi tiết trước camera để đánh giá nét/zoom)"
   fi
   say "  Quan sát LED trong lúc chạy: $label"
-  dev_script_live -t "$LENS_CALIB_TIMEOUT" LENS="$LENS_BIN $LENS_I2C" STEPS="$steps" PAUSE="$LENS_STEP_PAUSE" DELAY="$LENS_SET_DELAY" <<'EOF2'
+  dev_script_live -t "$LENS_CALIB_TIMEOUT" LENS="$LENS_BIN $LENS_I2C" STEPS="$steps" PAUSE="$LENS_STEP_PAUSE" DELAY="$LENS_SET_DELAY" ZWAIT="${LENS_ZOOM_CALIB_WAIT_S:-5}" <<'EOF2'
 rc=0
 printf '%s\n' "$STEPS" | tr '|' '\n' > /tmp/mmi_lens_steps
 while read -r s; do
@@ -39,6 +40,8 @@ while read -r s; do
   $LENS $s; r=$?
   echo "   rc=$r"
   [ $r -eq 0 ] || rc=1
+  # Chỉ zoom, không in ra màn hình: chờ lens calib xong, đưa zoom về 0 (điểm xuất phát cố định) để bước 500 sau đó nhìn thấy được
+  [ "$s" = "calib zoom" ] && { sleep "$ZWAIT"; $LENS zoom-set 0 >/dev/null 2>&1; sleep 1; }
   sleep "$PAUSE"
 done < /tmp/mmi_lens_steps
 rm -f /tmp/mmi_lens_steps
